@@ -1,0 +1,9 @@
+# Données personnelles : jamais dans le dépôt
+data/*
+!data/.gitkeep
+rapport.env
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/

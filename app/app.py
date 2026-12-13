@@ -1,0 +1,449 @@
+"""PEA Tracker — suivi de PEA : positions, frais, gains réalisés et latents, signaux, historique."""
+from __future__ import annotations
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+import analyse
+import data
+import frais
+import journal
+import maj
+import rapport
+import signals
+
+st.set_page_config(page_title="PEA Tracker", page_icon="📈", layout="wide")
+
+COULEURS = {"VENDRE": "#d62728", "ALLÉGER": "#ff7f0e", "CONSERVER": "#7f7f7f", "RENFORCER": "#2ca02c"}
+VERT, ROUGE = "#2ca02c", "#d62728"
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def histo(ticker: str, periode: str, debut=None) -> pd.DataFrame:
+    return signals.indicateurs(data.historique(ticker, periode, debut))
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def release():
+    return maj.derniere_release()
+
+
+def eur(x: float, signe: bool = False) -> str:
+    s = f"{x:+,.2f} €" if signe else f"{x:,.2f} €"
+    return s.replace(",", " ").replace(".", ",")
+
+
+def fmt_table(df: pd.DataFrame, euros=(), pcts=(), autres=None):
+    f = {c: (lambda v: eur(v) if pd.notna(v) else "") for c in euros if c in df}
+    f |= {c: (lambda v: f"{v:+.2f} %".replace(".", ",") if pd.notna(v) else "") for c in pcts if c in df}
+    f |= autres or {}
+    return df.style.format(f)
+
+
+def couleur_signe(v):
+    if isinstance(v, (int, float)) and pd.notna(v):
+        return f"color:{VERT}" if v > 0 else f"color:{ROUGE}" if v < 0 else ""
+    return ""
+
+
+cfg = data.charger_config()
+ops = data.charger_operations()
+an = analyse.analyser(ops, cfg, histo)
+res, rs = an.positions, an.resume
+
+# ------------------------------------------------------------------ bandeau de mise à jour
+version = maj.version_locale()
+rel = release()
+if rel and maj.mise_a_jour_disponible(version, rel["version"]):
+    st.info(f"🆕 Version **{rel['version']}** disponible (tu as la {version}). Voir l'onglet **Réglages**.")
+
+st.title("📈 Mon PEA")
+t_bord, t_detail, t_histo, t_ops, t_regl = st.tabs(
+    ["Tableau de bord", "Détail d'une ligne", "Historique & gains", "Opérations", "Réglages"])
+
+# ================================================================== Tableau de bord
+with t_bord:
+    if ops.empty:
+        st.info("Commence par saisir tes achats dans l'onglet **Opérations** "
+                "(ou importe un CSV). Les versements et dividendes sont facultatifs.")
+    for e in an.erreurs:
+        st.warning(e)
+    if not res.empty:
+        c = st.columns(4)
+        c[0].metric("Valorisation des titres", eur(rs["valeur_titres"]),
+                    f"{eur(rs.get('jour_eur', 0), True)} aujourd'hui")
+        c[1].metric("Plus-value latente nette", eur(rs["latent_net"], True),
+                    f"{rs['latent_net'] / rs['cout_detenu'] * 100:+.2f} %" if rs["cout_detenu"] else None,
+                    help="Valeur actuelle − frais de vente estimés − coût d'achat (frais d'achat inclus).")
+        c[2].metric("Gain total net depuis le début", eur(rs["gain_total_net"], True),
+                    help="Plus-values réalisées nettes + dividendes − autres frais + latent net.")
+        c[3].metric("Frais payés", eur(rs["frais_payes"]),
+                    f"+ {eur(rs['frais_vente_estimes'])} si tu vendais tout", delta_color="off")
+        if rs["a_des_versements"]:
+            c = st.columns(4)
+            c[0].metric("Capital versé (net)", eur(rs["capital_apporte"]))
+            c[1].metric("Espèces théoriques", eur(rs["especes"]))
+            total = rs["valeur_titres"] + rs["especes"]
+            c[2].metric("Valeur totale du PEA", eur(total),
+                        f"{(total / rs['capital_apporte'] - 1) * 100:+.2f} % vs versé" if rs["capital_apporte"] else None)
+
+        st.subheader("Signaux")
+        for _, r in res.sort_values("Score").iterrows():
+            with st.expander(f"**{r['Signal']}** · {r['Ligne']} · {r['Perf nette %']:+.1f} % net"):
+                st.markdown(
+                    f"<span style='color:{COULEURS[r['Signal']]};font-weight:700'>{r['Signal']}</span> "
+                    f"(score {r['Score']:+d}) — cours {eur(r['Cours'])}, PRU {eur(r['PRU'])} frais inclus, "
+                    f"seuil de rentabilité après frais de vente {eur(r['Seuil de rentabilité'])}",
+                    unsafe_allow_html=True)
+                for raison in r["_raisons"]:
+                    st.write("• " + raison)
+
+        st.subheader("Positions")
+        cols = ["Ligne", "Qté", "PRU", "Cours", "Jour %", "Moy. 1 sem.", "Moy. 1 mois", "Moy. 3 mois",
+                "Valeur", "+/- value nette", "Perf nette %", "Seuil de rentabilité", "Tendance", "Signal"]
+        st.dataframe(
+            fmt_table(res[cols], euros=["PRU", "Cours", "Moy. 1 sem.", "Moy. 1 mois", "Moy. 3 mois", "Valeur",
+                                        "+/- value nette", "Seuil de rentabilité"],
+                      pcts=["Jour %", "Perf nette %"], autres={"Qté": "{:g}"})
+            .map(couleur_signe, subset=["Jour %", "+/- value nette", "Perf nette %"])
+            .map(lambda v: f"color:{COULEURS.get(v, '')}", subset=["Signal"]),
+            hide_index=True, width="stretch")
+        fig = go.Figure(go.Pie(labels=res["Ligne"], values=res["Valeur"], hole=0.55))
+        fig.update_layout(title="Répartition", height=340, margin=dict(t=40, b=0, l=0, r=0))
+        st.plotly_chart(fig, width="stretch")
+    st.caption("Signaux issus de règles techniques simples. Ce n'est pas un conseil en investissement. "
+               "Cours Yahoo Finance, en différé.")
+
+# ================================================================== Détail
+with t_detail:
+    if res.empty:
+        st.info("Aucune ligne détenue.")
+    else:
+        choix = st.selectbox("Ligne", res["Ticker"], format_func=lambda t: res.set_index("Ticker").loc[t, "Ligne"])
+        h = an.historiques[choix]
+        r = res.set_index("Ticker").loc[choix]
+        c = st.columns(4)
+        c[0].metric("Cours", eur(r["Cours"]), f"{r['Perf nette %']:+.1f} % net")
+        for col, k in zip(c[1:], signals.PERIODES_MOYENNE):
+            m = r[f"Moy. {k}"]
+            col.metric(f"Moyenne {k}", eur(m), f"cours {(r['Cours'] / m - 1) * 100:+.1f} %")
+        c = st.columns(4)
+        c[0].metric("PRU frais inclus", eur(r["PRU"]), f"{eur(r['PRU hors frais'])} hors frais", delta_color="off")
+        c[1].metric("Frais d'achat dans le PRU", eur(r["Frais d'achat"]))
+        c[2].metric("Frais de vente estimés", eur(r["Frais de vente estimés"]))
+        c[3].metric("Seuil de rentabilité", eur(r["Seuil de rentabilité"]),
+                    help="Cours de vente à partir duquel tu ne perds rien, frais d'achat et de vente compris.")
+
+        vue = h[h.index >= (r["_debut"] - pd.Timedelta(days=90) if pd.notna(r["_debut"]) else h.index[0])]
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=vue.index, y=vue["BB_haut"], line=dict(width=0), showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=vue.index, y=vue["BB_bas"], fill="tonexty", line=dict(width=0),
+                                 fillcolor="rgba(150,150,150,0.15)", name="Bollinger"))
+        fig.add_trace(go.Scatter(x=vue.index, y=vue["Close"], name="Cours", line=dict(width=2)))
+        fig.add_trace(go.Scatter(x=vue.index, y=vue["SMA50"], name="Moy. 50 j", line=dict(dash="dot")))
+        fig.add_trace(go.Scatter(x=vue.index, y=vue["SMA200"], name="Moy. 200 j", line=dict(dash="dash")))
+        for k, jours in signals.PERIODES_MOYENNE.items():
+            fig.add_trace(go.Scatter(x=[h.index[-1] - pd.Timedelta(days=jours), h.index[-1]],
+                                     y=[r[f"Moy. {k}"]] * 2, mode="lines", name=f"Moy. {k}", line=dict(width=3)))
+        fig.add_hline(y=r["PRU"], line_color="black", annotation_text=f"PRU {r['PRU']:.2f}")
+        fig.add_hline(y=r["PRU"] * (1 - cfg["stop_loss_pct"] / 100), line_color=ROUGE, line_dash="dot",
+                      annotation_text="Stop-loss")
+        fig.add_hline(y=r["PRU"] * (1 + cfg["take_profit_pct"] / 100), line_color=VERT, line_dash="dot",
+                      annotation_text="Objectif")
+        # opérations sur la ligne
+        o = journal.normaliser(ops)
+        o = o[(o["ticker"] == choix) & o["type"].isin(["ACHAT", "VENTE"])]
+        for typ, sym, coul in (("ACHAT", "triangle-up", VERT), ("VENTE", "triangle-down", ROUGE)):
+            s = o[o["type"] == typ]
+            if not s.empty:
+                fig.add_trace(go.Scatter(x=s["date"], y=s["prix"], mode="markers", name=typ.capitalize() + "s",
+                                         marker=dict(symbol=sym, size=12, color=coul),
+                                         text=[f"{q:g} × {p:.2f} € · frais {c + t:.2f} €" for q, p, c, t in
+                                               zip(s["quantite"], s["prix"], s["courtage"], s["ttf"])],
+                                         hovertemplate="%{x|%d/%m/%Y} %{text}<extra></extra>"))
+        fig.update_layout(height=480, margin=dict(t=20, b=0, l=0, r=0), legend=dict(orientation="h"))
+        st.plotly_chart(fig, width="stretch")
+        fr = go.Figure(go.Scatter(x=vue.index, y=vue["RSI14"], name="RSI 14"))
+        fr.add_hrect(y0=cfg["rsi_bas"], y1=cfg["rsi_haut"], fillcolor="rgba(150,150,150,0.1)", line_width=0)
+        fr.update_layout(height=170, margin=dict(t=10, b=0, l=0, r=0), yaxis=dict(range=[0, 100], title="RSI"))
+        st.plotly_chart(fr, width="stretch")
+
+        st.markdown("**Simuler un ordre sur cette ligne**")
+        c = st.columns([1, 1, 1, 2])
+        sens = c[0].radio("Sens", ["ACHAT", "VENTE"], horizontal=True, key="sim_sens")
+        q_sim = c[1].number_input("Quantité", 1, 100000, int(max(1, cfg["montant_renfort"] // r["Cours"])), key="sim_q")
+        p_sim = c[2].number_input("Cours", 0.01, value=float(round(r["Cours"], 2)), key="sim_p")
+        e = frais.estimer(sens, q_sim, p_sim, choix, cfg, pd.Timestamp.today(), ops)
+        if sens == "ACHAT":
+            nouveau = (r["Coût total"] + e["montant"] + e["total"]) / (r["Qté"] + q_sim)
+            c[3].write(f"Montant {eur(e['montant'])} · courtage {eur(e['courtage'])} · TTF {eur(e['ttf'])}  \n"
+                       f"**PRU : {eur(r['PRU'])} → {eur(nouveau)}**")
+        else:
+            q_v = min(q_sim, r["Qté"])
+            pv = q_v * p_sim - e["courtage"] - r["PRU"] * q_v
+            c[3].write(f"Montant {eur(q_v * p_sim)} · courtage {eur(e['courtage'])}  \n"
+                       f"**Plus-value nette : {eur(pv, True)}**")
+
+# ================================================================== Historique & gains
+with t_histo:
+    s = an.serie
+    if s.empty:
+        st.info("Pas encore d'historique : saisis tes opérations.")
+    else:
+        c = st.columns(4)
+        c[0].metric("Gain total net", eur(rs["gain_total_net"], True))
+        c[1].metric("Plus-values réalisées nettes", eur(rs["realise_net"], True))
+        c[2].metric("Latent net (si tout vendu)", eur(rs["latent_net"], True))
+        c[3].metric("Dividendes", eur(rs["dividendes"]))
+
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=s.index, y=s["Coût des titres détenus"], name="Coût des titres détenus (frais inclus)",
+                                 line=dict(color="#888", dash="dash")))
+        fig.add_trace(go.Scatter(x=s.index, y=s["Valeur des titres"], name="Valeur des titres", line=dict(width=2)))
+        fig.update_layout(title="Valeur du portefeuille vs ce qu'il t'a coûté", height=360,
+                          margin=dict(t=40, b=0, l=0, r=0), legend=dict(orientation="h"))
+        st.plotly_chart(fig, width="stretch")
+
+        fig = go.Figure()
+        g = s["Gain cumulé"]
+        fig.add_trace(go.Scatter(x=s.index, y=g.clip(lower=0), fill="tozeroy", line=dict(width=0),
+                                 fillcolor="rgba(44,160,44,0.25)", showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=s.index, y=g.clip(upper=0), fill="tozeroy", line=dict(width=0),
+                                 fillcolor="rgba(214,39,40,0.25)", showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=s.index, y=g, name="Gain cumulé (réalisé + latent + dividendes)",
+                                 line=dict(color="#222", width=2)))
+        fig.add_trace(go.Scatter(x=s.index, y=s["Plus-values réalisées nettes"], name="Dont réalisé net",
+                                 line=dict(color="#1f77b4", dash="dot")))
+        fig.add_trace(go.Scatter(x=s.index, y=-s["Frais payés"], name="Frais payés (cumul)",
+                                 line=dict(color=ROUGE, dash="dot")))
+        fig.update_layout(title="Argent gagné ou perdu au fil du temps", height=380,
+                          margin=dict(t=40, b=0, l=0, r=0), legend=dict(orientation="h"))
+        st.plotly_chart(fig, width="stretch")
+        st.caption("Le latent est compté ici avant frais de vente ; les chiffres « nets » plus haut les déduisent.")
+
+        pa = an.par_annee
+        st.subheader("Par année")
+        if "Gain de l'année (réalisé + latent)" in pa:
+            fig = go.Figure(go.Bar(x=pa.index.astype(str), y=pa["Gain de l'année (réalisé + latent)"],
+                                   marker_color=[VERT if v >= 0 else ROUGE for v in pa["Gain de l'année (réalisé + latent)"]]))
+            fig.update_layout(height=260, margin=dict(t=10, b=0, l=0, r=0), yaxis_title="€")
+            st.plotly_chart(fig, width="stretch")
+        st.dataframe(fmt_table(pa.reset_index(), euros=list(pa.columns), autres={"Année": "{}"})
+                     .map(couleur_signe, subset=[c for c in pa.columns if "Gain" in c or "Plus-values" in c]),
+                     hide_index=True, width="stretch")
+
+        st.subheader("Par ligne (y compris lignes soldées)")
+        pl = an.par_ligne
+        if not pl.empty:
+            st.dataframe(fmt_table(pl, euros=[c for c in pl.columns if c not in ("Ligne", "Ticker", "Statut")])
+                         .map(couleur_signe, subset=["Plus-value réalisée nette", "Latente nette", "Gain total net"]),
+                         hide_index=True, width="stretch")
+
+        st.subheader("Ventes réalisées")
+        v = an.journal.ventes_df()
+        if v.empty:
+            st.write("Aucune vente pour l'instant.")
+        else:
+            v = v.sort_values("Date", ascending=False)
+            st.dataframe(fmt_table(v, euros=["Prix de vente", "PRU (frais inclus)", "Produit brut",
+                                             "Coût d'achat (hors frais)", "Frais d'achat imputés", "Frais de vente",
+                                             "Plus-value brute", "Plus-value nette"],
+                                   pcts=["Perf. nette %"],
+                                   autres={"Date": lambda d: f"{d:%d/%m/%Y}", "Quantité": "{:g}",
+                                           "Durée de détention (j)": lambda x: "" if pd.isna(x) else f"{x:.0f}"})
+                         .map(couleur_signe, subset=["Plus-value brute", "Plus-value nette", "Perf. nette %"]),
+                         hide_index=True, width="stretch")
+
+        st.subheader("Frais")
+        c = st.columns(4)
+        c[0].metric("Courtage à l'achat", eur(rs["courtage_achat"]))
+        c[1].metric("Courtage à la vente", eur(rs["courtage_vente"]))
+        c[2].metric("Taxe sur les transactions (TTF)", eur(rs["ttf"]))
+        c[3].metric("Autres frais", eur(rs["autres_frais"]))
+        gains_bruts = rs["gain_total_net"] + rs["frais_payes"] + rs["frais_vente_estimes"]
+        if gains_bruts > 0:
+            st.write(f"Les frais (payés + vente estimée) représentent "
+                     f"**{(rs['frais_payes'] + rs['frais_vente_estimes']) / gains_bruts * 100:.1f} %** "
+                     f"de tes gains avant frais.")
+
+# ================================================================== Opérations
+with t_ops:
+    st.markdown("Saisis chaque opération telle qu'elle figure sur ton **avis d'opéré** Fortuneo "
+                "(courtage et TTF réels). Sans avis, les frais sont estimés selon ta formule "
+                f"(**{cfg['formule']}**, modifiable dans Réglages).")
+    with st.expander("🔎 Trouver un ticker Yahoo (ISIN ou nom)"):
+        q = st.text_input("ISIN ou nom", placeholder="FR0000120271 ou TotalEnergies", key="recherche")
+        if q:
+            trouves = data.rechercher_ticker(q)
+            st.dataframe(pd.DataFrame(trouves), hide_index=True) if trouves else st.warning("Rien trouvé.")
+
+    st.subheader("Ajouter une opération")
+    connus = journal.normaliser(ops).drop_duplicates("ticker", keep="last")
+    connus = connus[connus["ticker"] != ""]
+    noms = dict(zip(connus["ticker"], connus["nom"]))
+    c = st.columns(4)
+    typ = c[0].selectbox("Type", journal.TYPES, key="op_type")
+    d = c[1].date_input("Date", format="DD/MM/YYYY", key="op_date")
+    if typ in ("ACHAT", "VENTE", "DIVIDENDE"):
+        choix_tk = c[2].selectbox("Ligne", ["➕ Nouvelle ligne…"] + list(noms),
+                                  format_func=lambda t: f"{noms.get(t) or t} ({t})" if t in noms else t, key="op_tk")
+        if choix_tk.startswith("➕"):
+            tk = c[3].text_input("Ticker Yahoo", key="op_newtk").strip().upper()
+            nom = st.text_input("Nom", key="op_nom")
+        else:
+            tk, nom = choix_tk, noms.get(choix_tk, "")
+    else:
+        tk, nom = "", ""
+    nouvelle = None
+    if typ in ("ACHAT", "VENTE"):
+        c = st.columns(4)
+        qte = c[0].number_input("Quantité", min_value=0.0, step=1.0, key="op_q")
+        prix = c[1].number_input("Cours d'exécution (€)", min_value=0.0, step=0.01, format="%.4f", key="op_p")
+        est = frais.estimer(typ, qte, prix, tk, cfg, pd.Timestamp(d), ops)
+        court = c[2].number_input("Courtage (€)", min_value=0.0, step=0.01, value=float(est["courtage"]),
+                                  key=f"op_c_{typ}_{qte}_{prix}_{tk}", help="Pré-rempli avec l'estimation ; corrige avec l'avis d'opéré.")
+        tx = c[3].number_input("TTF (€)", min_value=0.0, step=0.01, value=float(est["ttf"]), disabled=typ == "VENTE",
+                               key=f"op_t_{typ}_{qte}_{prix}_{tk}",
+                               help="0,4 % sur les achats d'actions françaises > 1 Md€ (coche-les dans Réglages).")
+        if qte and prix:
+            st.caption(f"Montant {eur(qte * prix)} · total {'débité' if typ == 'ACHAT' else 'crédité'} "
+                       f"{eur(qte * prix + court + tx if typ == 'ACHAT' else qte * prix - court)}")
+        nouvelle = {"date": d, "type": typ, "ticker": tk, "nom": nom, "quantite": qte, "prix": prix,
+                    "courtage": court, "ttf": tx if typ == "ACHAT" else 0.0, "montant": 0.0, "note": ""}
+    else:
+        montant = st.number_input("Montant (€)", min_value=0.0, step=0.01, key="op_m",
+                                  help={"DIVIDENDE": "Montant net crédité sur le compte espèces du PEA.",
+                                        "FRAIS": "Droits de garde, frais divers…",
+                                        "VERSEMENT": "Argent versé sur le PEA.",
+                                        "RETRAIT": "Argent retiré du PEA."}[typ])
+        nouvelle = {"date": d, "type": typ, "ticker": tk, "nom": nom, "quantite": 0.0, "prix": 0.0,
+                    "courtage": 0.0, "ttf": 0.0, "montant": montant, "note": ""}
+    if st.button("Ajouter", type="primary"):
+        manque = (typ in ("ACHAT", "VENTE", "DIVIDENDE") and not tk) or \
+                 (typ in ("ACHAT", "VENTE") and not (nouvelle["quantite"] and nouvelle["prix"])) or \
+                 (typ not in ("ACHAT", "VENTE") and not nouvelle["montant"])
+        if manque:
+            st.error("Renseigne le ticker, la quantité et le cours (ou le montant).")
+        else:
+            data.sauver_operations(pd.concat([ops, pd.DataFrame([nouvelle])], ignore_index=True))
+            st.cache_data.clear()
+            st.success("Opération ajoutée.")
+            st.rerun()
+
+    st.subheader("Toutes les opérations")
+    st.caption("Modifie ou supprime directement dans le tableau, puis enregistre.")
+    edit = st.data_editor(
+        ops.sort_values("date", ascending=False), num_rows="dynamic", hide_index=True, width="stretch",
+        column_config={
+            "date": st.column_config.DateColumn("Date", format="DD/MM/YYYY", required=True),
+            "type": st.column_config.SelectboxColumn("Type", options=journal.TYPES, required=True),
+            "ticker": st.column_config.TextColumn("Ticker"),
+            "nom": st.column_config.TextColumn("Nom"),
+            "quantite": st.column_config.NumberColumn("Qté", format="%g"),
+            "prix": st.column_config.NumberColumn("Cours", format="%.4f"),
+            "courtage": st.column_config.NumberColumn("Courtage", format="%.2f"),
+            "ttf": st.column_config.NumberColumn("TTF", format="%.2f"),
+            "montant": st.column_config.NumberColumn("Montant", format="%.2f"),
+            "note": st.column_config.TextColumn("Note"),
+        }, key="editeur_ops")
+    c = st.columns(3)
+    if c[0].button("💾 Enregistrer les modifications"):
+        data.sauver_operations(edit)
+        st.cache_data.clear()
+        st.success("Enregistré.")
+        st.rerun()
+    export = journal.normaliser(ops).assign(date=lambda x: x["date"].dt.strftime("%Y-%m-%d"))
+    c[1].download_button("⬇️ Exporter en CSV", export.to_csv(index=False).encode("utf-8"),
+                         "operations.csv", "text/csv")
+    with c[2].popover("⬆️ Importer un CSV"):
+        st.write("Colonnes : " + ", ".join(journal.COLONNES) + ". Dates JJ/MM/AAAA ou AAAA-MM-JJ.")
+        fichier = st.file_uploader("Fichier CSV", type=["csv"])
+        mode = st.radio("Mode", ["Ajouter aux opérations existantes", "Remplacer toutes les opérations"])
+        if fichier is not None and st.button("Importer"):
+            nouv = journal.normaliser(pd.read_csv(fichier, sep=None, engine="python", dtype=str))
+            base = ops if mode.startswith("Ajouter") else ops.iloc[0:0]
+            data.sauver_operations(pd.concat([base, nouv], ignore_index=True))
+            st.cache_data.clear()
+            st.success(f"{len(nouv)} opérations importées.")
+            st.rerun()
+
+# ================================================================== Réglages
+with t_regl:
+    st.subheader("Frais")
+    with st.form("frais"):
+        n = dict(cfg)
+        n["formule"] = st.selectbox("Ta formule de courtage Fortuneo", frais.FORMULES,
+                                    index=frais.FORMULES.index(cfg.get("formule", "Progress")),
+                                    help="Starter : 1er ordre du mois ≤ 500 € offert, sinon 0,35 %. "
+                                         "Progress : 4,90 € jusqu'à 3 000 €, puis 0,15 %. "
+                                         "Trader Pro : 9,50 € jusqu'à 10 000 €, puis 0,10 %. "
+                                         "Toujours plafonné à 0,5 % de l'ordre sur PEA.")
+        c = st.columns(2)
+        n["frais_fixe"] = c[0].number_input("Formule personnalisée : part fixe (€)", 0.0, value=float(cfg["frais_fixe"]))
+        n["frais_pct"] = c[1].number_input("Formule personnalisée : part variable (%)", 0.0, value=float(cfg["frais_pct"]))
+        tickers = sorted(set(an.journal.positions) | set(cfg.get("ttf_tickers", [])))
+        n["ttf_tickers"] = st.multiselect(
+            "Valeurs soumises à la TTF (0,4 % à l'achat)", tickers, default=[t for t in cfg.get("ttf_tickers", []) if t in tickers],
+            help="Actions de sociétés françaises de plus d'1 Md€ de capitalisation (liste publiée chaque année "
+                 "par l'administration fiscale). Les ETF n'y sont pas soumis.")
+        n["montant_renfort"] = st.number_input("Montant simulé pour un renfort (€)", 100, 100000, int(cfg["montant_renfort"]), 100)
+        if st.form_submit_button("Enregistrer"):
+            data.sauver_config(n)
+            st.cache_data.clear()
+            st.rerun()
+
+    st.subheader("Signaux")
+    with st.form("reglages"):
+        n = dict(cfg)
+        n["stop_loss_pct"] = st.slider("Stop-loss : vendre à −X % sous le PRU", 5, 40, int(cfg["stop_loss_pct"]))
+        n["trailing_active_pct"] = st.slider("Stop suiveur : s'active après +X % de gain", 5, 50, int(cfg["trailing_active_pct"]))
+        n["trailing_stop_pct"] = st.slider("Stop suiveur : vendre après −X % depuis le plus haut", 3, 30, int(cfg["trailing_stop_pct"]))
+        n["take_profit_pct"] = st.slider("Objectif : alléger au-delà de +X % net de frais", 10, 100, int(cfg["take_profit_pct"]))
+        n["renfort_pct"] = st.slider("Renfort : envisager à partir de −X % sous le PRU", 3, 30, int(cfg["renfort_pct"]))
+        n["rsi_haut"] = st.slider("RSI sur-achat", 60, 90, int(cfg["rsi_haut"]))
+        n["rsi_bas"] = st.slider("RSI survente", 10, 40, int(cfg["rsi_bas"]))
+        n["historique"] = st.selectbox("Historique minimal chargé", ["1y", "2y", "5y"],
+                                       index=["1y", "2y", "5y"].index(cfg["historique"]))
+        if st.form_submit_button("Enregistrer"):
+            data.sauver_config(n)
+            st.cache_data.clear()
+            st.rerun()
+
+    st.subheader("Rapport quotidien par mail")
+    smtp = rapport.config_smtp()
+    if smtp is None:
+        st.info("Non configuré : remplis le fichier `rapport.env` puis redémarre le projet.")
+    else:
+        st.write(f"Envoi à **{smtp['MAIL_TO']}** chaque jour de bourse à "
+                 f"**{rapport.os.environ.get('RAPPORT_HEURE', '18:00')}**.")
+        if st.button("📧 Envoyer le rapport maintenant"):
+            try:
+                st.success(rapport.executer(histo))
+            except Exception as e:
+                st.error(f"Échec : {e}")
+
+    st.subheader("Mise à jour")
+    st.write(f"Version installée : **{version}**")
+    if st.button("Vérifier maintenant"):
+        release.clear()
+        rel = release()
+    if rel is None:
+        st.caption(f"Impossible de joindre GitHub ({maj.DEPOT}) ou aucune version publiée.")
+    elif maj.mise_a_jour_disponible(version, rel["version"]):
+        st.success(f"Version **{rel['version']}** disponible (publiée le {rel['date']}).")
+        if rel["notes"]:
+            with st.expander("Nouveautés"):
+                st.markdown(rel["notes"])
+        if maj.watchtower_configure():
+            if st.button("⬆️ Installer la mise à jour", type="primary"):
+                try:
+                    st.info(maj.lancer_watchtower())
+                except Exception:
+                    st.info("Mise à jour lancée : l'appli redémarre, recharge la page dans une minute.")
+        else:
+            st.write("Pour l'installer : Container Manager → **Projet** → `pea-tracker` → **Action** → "
+                     "**Arrêter**, puis **Image** → `ghcr.io/" + maj.DEPOT + "` → **Mettre à jour**, puis "
+                     "relance le projet. Ou active Watchtower (voir le README) pour un bouton ici.")
+    else:
+        st.write(f"✅ À jour (dernière version publiée : {rel['version']}).")

@@ -1,0 +1,185 @@
+# PEA Tracker
+
+Suivi d'un PEA Fortuneo (ou d'un autre courtier) : positions, frais, plus-values réalisées et
+latentes, historique des gains, signaux **Vendre / Alléger / Conserver / Renforcer** sur les lignes
+détenues et rapport quotidien par mail. Tourne dans Docker, pensé pour un NAS Synology.
+
+> Les signaux viennent de règles techniques simples. Ce n'est pas un conseil en investissement.
+
+## Sommaire
+
+- [Installer sur un Synology](#installer-sur-un-synology)
+- [Mettre à jour](#mettre-à-jour)
+- [Saisir ses opérations](#saisir-ses-opérations)
+- [Comment sont calculés les frais et les gains](#comment-sont-calculés-les-frais-et-les-gains)
+- [Les signaux](#les-signaux)
+- [Rapport quotidien par mail](#rapport-quotidien-par-mail)
+- [Publier une nouvelle version](#publier-une-nouvelle-version)
+
+## Installer sur un Synology
+
+Prérequis : DSM 7.2 ou plus, paquet **Container Manager** (Centre de paquets).
+
+1. **File Station** → dossier partagé `docker` → crée le dossier `pea-tracker`, et dedans un
+   dossier `data`.
+2. Dépose dans `docker/pea-tracker` les fichiers `docker-compose.yml` et `rapport.env.example`
+   de ce dépôt. Renomme `rapport.env.example` en **`rapport.env`** et remplis-le (voir
+   [Rapport quotidien](#rapport-quotidien-par-mail)). Change au minimum
+   `WATCHTOWER_HTTP_API_TOKEN` en une longue chaîne aléatoire.
+3. **Container Manager** → **Projet** → **Créer** :
+   - Nom : `pea-tracker`
+   - Chemin : `/docker/pea-tracker`
+   - Source : *Utiliser le docker-compose.yml existant*
+   - Passe l'écran « Portail web » → **Terminé**.
+
+   Container Manager télécharge l'image depuis `ghcr.io/jgondellier/pea-tracker` et démarre trois
+   conteneurs : `pea-tracker` (l'appli), `pea-rapport` (le mail) et `pea-watchtower` (les mises à jour).
+4. Ouvre `http://IP-DU-NAS:8501`. Si le pare-feu DSM est actif : **Panneau de configuration →
+   Sécurité → Pare-feu**, autorise le port 8501 pour ton réseau local.
+
+**Tes données** (`operations.csv`, `config.yaml`) sont dans `/docker/pea-tracker/data` et
+ne quittent jamais le NAS. Inclus ce dossier dans Hyper Backup.
+
+**Accès depuis l'extérieur** : l'appli n'a pas de mot de passe. Ne l'ouvre pas directement sur
+Internet ; passe par un VPN (VPN Server de Synology, Tailscale…).
+
+**Venant de la version 1** : copie ton ancien `data/portefeuille.csv` dans le nouveau dossier
+`data`. Au premier lancement, chaque ligne devient un achat de reprise (quantité × PRU) et le
+fichier est renommé `portefeuille.csv.migre`.
+
+## Mettre à jour
+
+L'appli vérifie GitHub toutes les 6 heures et affiche un bandeau quand une version sort.
+
+- **Automatique** : Watchtower vérifie chaque nuit à 4 h et installe la nouvelle image.
+- **Tout de suite** : onglet **Réglages → Mise à jour → Installer la mise à jour**. L'appli
+  redémarre ; recharge la page au bout d'une minute.
+- **Sans Watchtower** (si tu supprimes ce service du `docker-compose.yml`) : Container Manager →
+  **Projet** → `pea-tracker` → **Arrêter** → onglet **Image** → `ghcr.io/jgondellier/pea-tracker`
+  → **Mettre à jour** → relance le projet.
+
+Watchtower ne touche qu'aux conteneurs portant l'étiquette
+`com.centurylinklabs.watchtower.enable=true`, donc uniquement ceux de ce projet. Il a besoin
+d'accéder au socket Docker du NAS : c'est la condition de la mise à jour automatique.
+
+## Saisir ses opérations
+
+Onglet **Opérations** :
+
+| Type | Champs | Exemple |
+|---|---|---|
+| ACHAT | ticker, quantité, cours, courtage, TTF | 20 TTE.PA à 58,40 €, courtage 4,90 €, TTF 4,67 € |
+| VENTE | ticker, quantité, cours, courtage | |
+| DIVIDENDE | ticker, montant net crédité | |
+| FRAIS | montant (droits de garde, frais divers) | |
+| VERSEMENT / RETRAIT | montant | facultatif : permet de suivre le capital versé et les espèces |
+
+Les montants exacts sont sur ton **avis d'opéré** Fortuneo. Sans lui, le courtage et la TTF sont
+pré-remplis par estimation ; corrige-les si besoin.
+
+**Ticker** : code Yahoo Finance, mnémonique + `.PA` (Paris), `.AS` (Amsterdam), `.BR`
+(Bruxelles), `.DE` (Francfort)… La recherche par ISIN dans l'onglet te le donne.
+
+**Import / export CSV** : colonnes `date,type,ticker,nom,quantite,prix,courtage,ttf,montant,note`,
+dates `JJ/MM/AAAA` ou `AAAA-MM-JJ`, décimales avec point ou virgule. Exemple :
+[`examples/operations-exemple.csv`](examples/operations-exemple.csv).
+
+## Comment sont calculés les frais et les gains
+
+**PRU** : coût moyen pondéré, frais d'achat inclus (méthode des courtiers français). Chaque achat
+ajoute `quantité × cours + courtage + TTF` ; une vente retire une part du coût proportionnelle
+à la quantité vendue.
+
+**Plus-value réalisée nette** d'une vente : `quantité × cours de vente − courtage de vente −
+quantité × PRU`. Chaque vente est détaillée (plus-value brute, frais d'achat imputés, frais de
+vente, durée de détention).
+
+**Plus-value latente nette** : `valeur actuelle − frais de vente estimés − coût d'achat (frais inclus)`.
+C'est ce que tu gagnerais en vendant tout maintenant.
+
+**Gain total net** : plus-values réalisées nettes + dividendes − autres frais + latent net.
+
+**Seuil de rentabilité** : cours de vente à partir duquel la ligne ne perd rien, frais d'achat et
+de vente compris.
+
+**Estimation du courtage** (grille Fortuneo, Euronext, décembre 2026, réglable dans *Réglages*) :
+
+| Formule | Courtage |
+|---|---|
+| Starter | 0 € pour le 1er ordre du mois ≤ 500 €, sinon 0,35 % |
+| Progress | 4,90 € jusqu'à 3 000 €, puis 0,15 % |
+| Trader Pro | 9,50 € jusqu'à 10 000 €, puis 0,10 % |
+| Personnalisée | part fixe + pourcentage |
+
+Toujours plafonné à 0,5 % du montant de l'ordre (plafond légal du PEA pour un ordre passé en ligne).
+
+**TTF** : 0,4 % des achats (0,3 % avant le 1er avril 2025), uniquement sur les actions de
+sociétés françaises de plus d'1 Md€ de capitalisation, jamais sur les ventes ni sur les ETF.
+Coche les valeurs concernées dans *Réglages*.
+
+Les prélèvements sociaux dus au retrait du PEA ne sont pas calculés.
+
+## Les signaux
+
+| Règle | Défaut | Effet |
+|---|---|---|
+| Stop-loss | −15 % sous le PRU | **VENDRE** |
+| Stop suiveur | actif après +15 %, déclenché à −10 % du plus haut depuis l'achat | **VENDRE** |
+| Objectif de gain | +30 % net de frais de vente | pousse vers ALLÉGER |
+| RSI 14 | > 70 / < 30 | sur-achat / survente |
+| Bollinger 20 j | hors bandes | idem |
+| Moyenne 200 j | cours au-dessus / en dessous | filtre de tendance |
+| Croisement SMA50/SMA200 | 5 dernières séances | doré (+) / de la mort (−) |
+| Renfort | −8 % sous le PRU et tendance intacte | pousse vers RENFORCER, avec simulation du nouveau PRU frais inclus |
+
+Chaque signal affiche les règles qui l'ont déclenché et, pour une vente, le gain ou la perte nette
+de frais. Les règles ignorent les fondamentaux, l'actualité et la fiscalité. Cours Yahoo Finance,
+en différé.
+
+## Rapport quotidien par mail
+
+Le conteneur `pea-rapport` envoie un mail chaque jour de bourse Euronext (hors 1er janvier,
+Vendredi saint, lundi de Pâques, 1er mai, 25 et 26 décembre) à `RAPPORT_HEURE` (18:00 par défaut).
+
+| Variable | Gmail | Outlook / Hotmail | Orange |
+|---|---|---|---|
+| SMTP_HOST | smtp.gmail.com | smtp-mail.outlook.com | smtp.orange.fr |
+| SMTP_PORT | 587 | 587 | 465 |
+| SMTP_USER | ton adresse | ton adresse | ton adresse |
+| SMTP_PASSWORD | mot de passe d'application* | mot de passe | mot de passe |
+
+\* Gmail : active la validation en 2 étapes, puis compte Google → Sécurité → Mots de passe des
+applications.
+
+`MAIL_TO` accepte plusieurs adresses séparées par des virgules. Après modification de
+`rapport.env` : Container Manager → Projet → **Arrêter** puis **Démarrer**. Bouton de test dans
+*Réglages*.
+
+## Développer
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest                      # tests (sans réseau)
+cd app && PEA_DATA_DIR=../data streamlit run app.py
+# ou avec Docker, à partir du code local :
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+| Fichier | Rôle |
+|---|---|
+| `app/journal.py` | opérations → positions, PRU, ventes, flux |
+| `app/frais.py` | courtage, TTF, seuil de rentabilité, simulation |
+| `app/analyse.py` | positions valorisées, résumé, par ligne, par année, série quotidienne |
+| `app/signals.py` | indicateurs et règles de signal |
+| `app/rapport.py` | mail quotidien et planificateur |
+| `app/maj.py` | détection des versions GitHub, appel à Watchtower |
+| `app/app.py` | interface Streamlit |
+
+## Publier une nouvelle version
+
+1. Modifie le code, ajoute une section `## X.Y.Z` en haut de `CHANGELOG.md`.
+2. Mets le même numéro dans `VERSION` et pousse sur `main`.
+
+Le workflow *Publier une version* lance les tests, construit l'image (amd64 et arm64), la publie
+sur `ghcr.io/jgondellier/pea-tracker` (`X.Y.Z` et `latest`) et crée la release GitHub avec les
+notes du changelog. Les applis installées la détectent dans les 6 heures.

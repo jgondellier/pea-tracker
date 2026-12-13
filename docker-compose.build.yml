@@ -1,0 +1,8 @@
+# Pour développer : construit l'image à partir du code local.
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  pea-tracker:
+    build: { context: ., args: { VERSION: dev } }
+    image: pea-tracker:dev
+  pea-rapport:
+    image: pea-tracker:dev

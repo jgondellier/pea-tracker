@@ -1,0 +1,40 @@
+# Installation sur le Synology : voir README.md.
+# L'image est construite par GitHub à chaque nouvelle version.
+services:
+  pea-tracker:
+    image: ghcr.io/jgondellier/pea-tracker:latest
+    container_name: pea-tracker
+    ports:
+      - "8501:8501"           # change le 1er nombre si 8501 est déjà pris sur le NAS
+    env_file: rapport.env
+    volumes:
+      - ./data:/srv/data      # opérations, réglages : restent sur le NAS
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    restart: unless-stopped
+
+  pea-rapport:                # rapport mail les jours de bourse
+    image: ghcr.io/jgondellier/pea-tracker:latest
+    container_name: pea-rapport
+    command: ["python", "rapport.py"]
+    healthcheck:
+      disable: true
+    env_file: rapport.env
+    volumes:
+      - ./data:/srv/data
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    restart: unless-stopped
+
+  # Mise à jour automatique (facultatif) : vérifie chaque nuit et active le bouton
+  # « Installer la mise à jour » dans l'appli. Ne touche qu'aux deux conteneurs ci-dessus.
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: pea-watchtower
+    command: --label-enable --cleanup --http-api-update --http-api-periodic-polls --schedule "0 0 4 * * *"
+    env_file: rapport.env     # WATCHTOWER_HTTP_API_TOKEN
+    environment:
+      - TZ=Europe/Paris
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped

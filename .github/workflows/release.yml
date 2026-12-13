@@ -1,0 +1,78 @@
+name: Publier une version
+
+# Modifie VERSION (et CHANGELOG.md) sur main : ce workflow teste, construit l'image Docker,
+# la publie sur ghcr.io et crée la release GitHub que l'appli détecte.
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Lire la version
+        id: v
+        run: |
+          V=$(tr -d ' \n' < VERSION)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git rev-parse "v$V" >/dev/null 2>&1; then echo "existe=1" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Version déjà publiée
+        if: steps.v.outputs.existe == '1'
+        run: echo "v${{ steps.v.outputs.version }} existe déjà, rien à faire."
+
+      - uses: actions/setup-python@v5
+        if: steps.v.outputs.existe != '1'
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Tests
+        if: steps.v.outputs.existe != '1'
+        run: |
+          pip install -r requirements.txt pytest
+          python -m pytest -q
+
+      - uses: docker/setup-qemu-action@v3
+        if: steps.v.outputs.existe != '1'
+      - uses: docker/setup-buildx-action@v3
+        if: steps.v.outputs.existe != '1'
+      - uses: docker/login-action@v3
+        if: steps.v.outputs.existe != '1'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construire et publier l'image
+        if: steps.v.outputs.existe != '1'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.v.outputs.version }}
+            ghcr.io/${{ github.repository }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Créer la release
+        if: steps.v.outputs.existe != '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${{ steps.v.outputs.version }}
+          awk -v v="$V" '/^## /{p = ($2 == v)} p && !/^## /' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Version $V" > notes.md
+          gh release create "v$V" --title "v$V" --notes-file notes.md --target "$GITHUB_SHA"
