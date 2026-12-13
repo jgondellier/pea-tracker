@@ -1,5 +1,19 @@
 # Nouveautés
 
+## 2.2.0
+
+- **Import de l'historique Fortuneo** (Excel ou CSV), onglet *Opérations* :
+  - colonnes reconnues automatiquement, modifiables avant validation ;
+  - achats, ventes, dividendes (« Encaissement coupons »), versements, frais ;
+  - lignes « TAXE TRANSAC FINAN » rattachées à l'achat du même jour (réparties selon les
+    quantités s'il y a plusieurs achats), lignes « OST de création de coupons » ignorées pour
+    ne pas compter deux fois les dividendes ;
+  - tickers des valeurs courantes (CAC 40, ETF PEA Amundi, iShares, BNP) trouvés d'office,
+    recherche Yahoo pour les autres, correspondances mémorisées ;
+  - réimport sans doublons : seules les nouvelles opérations sont ajoutées ;
+  - valeurs soumises à la TTF cochées automatiquement dans les réglages.
+- **Bouton « Mettre à jour »** en haut de l'appli dès qu'une version sort, avec les nouveautés.
+
 ## 2.1.0
 
 - **Connexion obligatoire** pour exposer l'appli sur Internet, au choix :

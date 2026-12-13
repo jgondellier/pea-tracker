@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -11,6 +12,7 @@ import analyse
 import auth
 import data
 import frais
+import importation
 import journal
 import maj
 import rapport
@@ -61,7 +63,25 @@ res, rs = an.positions, an.resume
 version = maj.version_locale()
 rel = release()
 if rel and maj.mise_a_jour_disponible(version, rel["version"]):
-    st.info(f"🆕 Version **{rel['version']}** disponible (tu as la {version}). Voir l'onglet **Réglages**.")
+    with st.container(border=True):
+        c = st.columns([4, 1])
+        c[0].markdown(f"🆕 **Version {rel['version']} disponible** (tu as la {version})")
+        if rel["notes"]:
+            with c[0].expander("Nouveautés"):
+                st.markdown(rel["notes"])
+        if maj.watchtower_configure():
+            if c[1].button("Mettre à jour", type="primary", key="maj_bandeau", width="stretch"):
+                try:
+                    maj.lancer_watchtower(timeout=10)
+                except Exception:
+                    pass
+                st.session_state["maj_lancee"] = time.time()
+                st.rerun()
+        else:
+            c[1].caption("Installation : voir Réglages → Mise à jour")
+if st.session_state.get("maj_lancee") and time.time() - st.session_state["maj_lancee"] < 180:
+    st.info("⏳ Mise à jour en cours : téléchargement de la nouvelle version puis redémarrage. "
+            "Recharge la page dans une à deux minutes.")
 
 st.title("📈 Mon PEA")
 t_bord, t_detail, t_histo, t_ops, t_regl = st.tabs(
@@ -71,7 +91,7 @@ t_bord, t_detail, t_histo, t_ops, t_regl = st.tabs(
 with t_bord:
     if ops.empty:
         st.info("Commence par saisir tes achats dans l'onglet **Opérations** "
-                "(ou importe un CSV). Les versements et dividendes sont facultatifs.")
+                "ou importe ton export d'historique Fortuneo. Les versements et dividendes sont facultatifs.")
     for e in an.erreurs:
         st.warning(e)
     if not res.empty:
@@ -282,6 +302,74 @@ with t_ops:
         if q:
             trouves = data.rechercher_ticker(q)
             st.dataframe(pd.DataFrame(trouves), hide_index=True) if trouves else st.warning("Rien trouvé.")
+
+    st.subheader("Importer un historique")
+    st.caption("Export des opérations de ton PEA (Fortuneo ou autre courtier), en CSV ou Excel. "
+               "Tu peux réimporter un export plus récent : les opérations déjà présentes sont ignorées.")
+    fichier_hist = st.file_uploader("Fichier d'export", type=["csv", "txt", "xlsx", "xls"], key="import_hist")
+    if fichier_hist is not None:
+        try:
+            brut = importation.lire(fichier_hist.getvalue(), fichier_hist.name)
+        except Exception as e:
+            st.error(f"Lecture impossible : {e}")
+            brut = None
+        if brut is not None:
+            with st.expander(f"Fichier lu : {len(brut)} lignes. Colonnes reconnues (modifiables)", expanded=False):
+                devine = importation.deviner_colonnes(list(brut.columns))
+                options = ["—"] + list(brut.columns)
+                cols_imp = {}
+                grille = st.columns(3)
+                for k, (role, libelle) in enumerate(importation.ROLES.items()):
+                    v = devine.get(role)
+                    choix = grille[k % 3].selectbox(libelle, options, index=options.index(v) if v in options else 0,
+                                                    key=f"imp_col_{role}_{fichier_hist.name}")
+                    cols_imp[role] = None if choix == "—" else choix
+                st.dataframe(brut.head(8), hide_index=True, width="stretch")
+
+            correspondances = dict(cfg.get("isin_tickers", {}))
+            prep = importation.preparer(brut, cols_imp, correspondances, ops)
+            manquants = importation.valeurs_sans_ticker(prep)
+            if not manquants.empty:
+                st.markdown(f"**{len(manquants)} valeur(s) à associer à un ticker Yahoo**")
+                cle_sugg = f"imp_sugg_{fichier_hist.name}"
+                if st.button("🔎 Rechercher les tickers automatiquement"):
+                    with st.spinner("Recherche…"):
+                        st.session_state[cle_sugg] = importation.resoudre_isins(
+                            [r["isin"] or r["nom"] for _, r in manquants.iterrows()], data.rechercher_ticker)
+                sugg = st.session_state.get(cle_sugg, {})
+                manquants["ticker"] = [sugg.get(r["isin"] or r["nom"], "") for _, r in manquants.iterrows()]
+                saisis = st.data_editor(
+                    manquants, hide_index=True, width="stretch", key=f"imp_tk_{fichier_hist.name}_{len(sugg)}",
+                    disabled=["isin", "nom"],
+                    column_config={"isin": "ISIN", "nom": "Valeur",
+                                   "ticker": st.column_config.TextColumn("Ticker Yahoo (ex. TTE.PA)")})
+                for _, r in saisis.iterrows():
+                    if str(r["ticker"] or "").strip():
+                        correspondances[r["isin"] or r["nom"]] = str(r["ticker"]).strip().upper()
+                prep = importation.preparer(brut, cols_imp, correspondances, ops)
+
+            compte = prep["statut"].value_counts()
+            c = st.columns(4)
+            c[0].metric("À importer", int(compte.get("OK", 0)))
+            c[1].metric("Déjà présentes", int(compte.get("Doublon", 0)))
+            c[2].metric("À compléter", int(compte.get("À compléter", 0)))
+            c[3].metric("Ignorées", int(compte.get("Ignorée", 0)))
+            st.dataframe(
+                prep[["statut", "date", "type", "ticker", "nom", "quantite", "prix", "courtage", "ttf", "montant", "raison"]]
+                .style.format({"date": lambda d: f"{d:%d/%m/%Y}" if pd.notna(d) else "", "quantite": "{:g}",
+                               "prix": "{:.4f}", "courtage": "{:.2f}", "ttf": "{:.2f}", "montant": "{:.2f}"})
+                .map(lambda v: {"OK": f"color:{VERT}", "À compléter": "color:#ff7f0e", "Doublon": "color:#888",
+                                "Ignorée": "color:#888"}.get(v, ""), subset=["statut"]),
+                hide_index=True, width="stretch", height=320)
+            n_ok = int(compte.get("OK", 0))
+            if st.button(f"⬆️ Importer {n_ok} opération(s)", type="primary", disabled=n_ok == 0):
+                data.sauver_operations(pd.concat([ops, importation.a_importer(prep)], ignore_index=True))
+                ttf = sorted(set(cfg.get("ttf_tickers", [])) | importation.tickers_avec_ttf(prep))
+                data.sauver_config(cfg | {"isin_tickers": correspondances, "ttf_tickers": ttf})
+                st.cache_data.clear()
+                st.session_state.pop("import_hist", None)
+                st.success(f"{n_ok} opérations importées.")
+                st.rerun()
 
     st.subheader("Ajouter une opération")
     connus = journal.normaliser(ops).drop_duplicates("ticker", keep="last")

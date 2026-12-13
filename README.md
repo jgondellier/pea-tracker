@@ -151,6 +151,32 @@ d'accéder au socket Docker du NAS : c'est la condition de la mise à jour autom
 
 ## Saisir ses opérations
 
+### Importer l'historique Fortuneo
+
+Dans ton espace Fortuneo, exporte l'historique des opérations du PEA (Excel ou CSV), puis
+onglet **Opérations → Importer un historique** :
+
+1. Dépose le fichier. Les colonnes (libellé, opération, date, quantité, prix, montant brut,
+   courtage, montant net) sont reconnues ; tu peux les corriger dans « Colonnes reconnues ».
+2. Les valeurs connues reçoivent leur ticker d'office ; pour les autres, clique sur
+   **Rechercher les tickers automatiquement** ou saisis-les. Les correspondances sont mémorisées.
+3. Vérifie l'aperçu (OK / déjà présentes / à compléter / ignorées) et clique sur **Importer**.
+
+Ce que fait l'import :
+
+| Ligne de l'export | Traitement |
+|---|---|
+| Achat comptant / Vente comptant | achat / vente, courtage repris de l'export |
+| TAXE TRANSAC FINAN | ajoutée à la TTF de l'achat du même jour sur la même valeur |
+| Encaissement coupons intérêt/dividende | dividende |
+| OST de création de coupons | ignorée (annonce du coupon, encaissé quelques jours après) |
+| Versement, retrait, droits de garde | versement, retrait, frais |
+
+Pour mettre à jour, réimporte un export plus récent : les opérations déjà présentes sont
+reconnues (même date, même valeur, même quantité, même cours) et ignorées.
+
+### Saisir à la main
+
 Onglet **Opérations** :
 
 | Type | Champs | Exemple |
