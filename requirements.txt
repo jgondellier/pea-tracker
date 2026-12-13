@@ -1,6 +1,9 @@
-streamlit>=1.40
+streamlit[auth]>=1.42
 yfinance>=0.2.54
 pandas>=2.2
 numpy>=1.26
 plotly>=5.24
 PyYAML>=6.0
+pyotp>=2.9
+argon2-cffi>=23.1
+qrcode[pil]>=7.4

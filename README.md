@@ -9,6 +9,7 @@ détenues et rapport quotidien par mail. Tourne dans Docker, pensé pour un NAS 
 ## Sommaire
 
 - [Installer sur un Synology](#installer-sur-un-synology)
+- [Exposer sur Internet](#exposer-sur-internet)
 - [Mettre à jour](#mettre-à-jour)
 - [Saisir ses opérations](#saisir-ses-opérations)
 - [Comment sont calculés les frais et les gains](#comment-sont-calculés-les-frais-et-les-gains)
@@ -40,12 +41,98 @@ Prérequis : DSM 7.2 ou plus, paquet **Container Manager** (Centre de paquets).
 **Tes données** (`operations.csv`, `config.yaml`) sont dans `/docker/pea-tracker/data` et
 ne quittent jamais le NAS. Inclus ce dossier dans Hyper Backup.
 
-**Accès depuis l'extérieur** : l'appli n'a pas de mot de passe. Ne l'ouvre pas directement sur
-Internet ; passe par un VPN (VPN Server de Synology, Tailscale…).
+**Accès depuis l'extérieur** : voir [Exposer sur Internet](#exposer-sur-internet). Sans
+connexion configurée, l'appli affiche un avertissement et ne doit servir qu'en réseau local.
 
 **Venant de la version 1** : copie ton ancien `data/portefeuille.csv` dans le nouveau dossier
 `data`. Au premier lancement, chaque ligne devient un achat de reprise (quantité × PRU) et le
 fichier est renommé `portefeuille.csv.migre`.
+
+## Exposer sur Internet
+
+Quatre couches, à mettre en place **dans cet ordre** :
+
+| Couche | Protège contre |
+|---|---|
+| 1. Connexion dans l'appli (Google ou mot de passe + code) | accès par quelqu'un d'autre |
+| 2. HTTPS via le proxy inversé du Synology | interception du mot de passe et des données |
+| 3. Pare-feu DSM limité à la France | la plupart des robots qui scannent Internet |
+| 4. Seul le port 443 ouvert sur la box | exposition du reste du NAS |
+
+### 1. Activer la connexion
+
+**Option A, compte Google (recommandée)** : pas de mot de passe à gérer, la double
+authentification de ton compte Google s'applique, session de 30 jours.
+
+1. [console.cloud.google.com](https://console.cloud.google.com) → crée un projet `pea-tracker`.
+2. **API et services → Écran de consentement OAuth** (ou *Google Auth Platform*) : type
+   *Externe*, nom `PEA Tracker`, ton adresse comme e-mail d'assistance. Dans *Audience*,
+   ajoute ton adresse comme utilisateur test.
+3. **Identifiants → Créer des identifiants → ID client OAuth** : type *Application Web*,
+   URI de redirection autorisé : `https://pea.TONNOM.synology.me/oauth2callback`
+   (le domaine de l'étape 2 ci-dessous).
+4. Dans `rapport.env` :
+   ```
+   AUTH_MODE=google
+   AUTH_REDIRECT_URI=https://pea.TONNOM.synology.me/oauth2callback
+   AUTH_COOKIE_SECRET=<au moins 32 caractères aléatoires>
+   GOOGLE_CLIENT_ID=<ID client>
+   GOOGLE_CLIENT_SECRET=<code secret du client>
+   AUTH_ALLOWED_EMAILS=ton.adresse@gmail.com
+   ```
+   Seules les adresses de `AUTH_ALLOWED_EMAILS` peuvent entrer ; une liste vide ne laisse
+   entrer personne.
+
+**Option B, mot de passe + code à 6 chiffres** : onglet **Réglages → Sécurité** (accessible
+tant qu'aucune connexion n'est configurée, donc en réseau local). Choisis un mot de passe de
+12 caractères ou plus, scanne le QR code avec ton appli d'authentification (Google
+Authenticator, Microsoft Authenticator, Bitwarden…) et copie les trois lignes affichées dans
+`rapport.env`. En ligne de commande : `docker exec -it pea-tracker python auth.py`.
+Protections : hachage Argon2, blocage d'une adresse 15 min après 5 échecs, blocage général
+après 20 échecs en une heure, déconnexion après 1 h d'inactivité. La connexion est à refaire
+à chaque rechargement de la page.
+
+Puis Container Manager → Projet → **Arrêter** → **Démarrer**, et vérifie en réseau local que
+l'écran de connexion apparaît.
+
+### 2. HTTPS avec le proxy inversé du Synology
+
+1. **Nom de domaine** : Panneau de configuration → **Accès externe → DDNS → Ajouter** →
+   fournisseur *Synology* → nom `TONNOM.synology.me` → coche l'obtention d'un certificat
+   Let's Encrypt. Le certificat couvre aussi `*.TONNOM.synology.me`, donc `pea.TONNOM.synology.me`.
+2. **Proxy inversé** : Panneau de configuration → **Portail de connexion → Avancé →
+   Proxy inversé → Créer** :
+   - Source : protocole **HTTPS**, nom d'hôte `pea.TONNOM.synology.me`, port **443**,
+     coche **Activer HSTS** ;
+   - Destination : protocole **HTTP**, nom d'hôte `localhost`, port **8501** ;
+   - onglet **En-tête personnalisé → Créer → WebSocket** (indispensable : sans lui la page
+     reste blanche).
+3. **Certificat** : Panneau de configuration → **Sécurité → Certificat → Paramètres** →
+   associe le certificat `TONNOM.synology.me` à `pea.TONNOM.synology.me`.
+4. Facultatif mais conseillé : dans `docker-compose.yml`, remplace `"8501:8501"` par
+   `"127.0.0.1:8501:8501"` pour que l'appli ne soit plus joignable qu'en HTTPS.
+
+### 3. Pare-feu DSM
+
+Panneau de configuration → **Sécurité → Pare-feu** → active-le → **Modifier les règles**,
+dans cet ordre :
+
+1. Autoriser tous les ports depuis ton réseau local (ex. `192.168.1.0/24`).
+2. Autoriser le port **443** depuis l'emplacement **France** (ajoute les pays où tu voyages).
+3. Refuser tout le reste.
+
+Active aussi **Sécurité → Protection → Blocage automatique** pour les connexions à DSM.
+
+### 4. Box / routeur
+
+Redirige **uniquement** le port externe **443** vers le port 443 du NAS (routeur Asus :
+*WAN → Serveur virtuel / Redirection de port*). N'ouvre jamais 5000, 5001 ni 8501.
+
+### Vérifier
+
+Depuis le téléphone en 4G (hors Wi-Fi) : `https://pea.TONNOM.synology.me` doit afficher le
+cadenas du navigateur puis l'écran de connexion, et `http://TON-IP-PUBLIQUE:8501` ne doit
+pas répondre.
 
 ## Mettre à jour
 

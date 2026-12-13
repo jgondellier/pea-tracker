@@ -1,5 +1,17 @@
 # Nouveautés
 
+## 2.1.0
+
+- **Connexion obligatoire** pour exposer l'appli sur Internet, au choix :
+  - compte Google (OpenID Connect), limité aux adresses autorisées, session de 30 jours ;
+  - mot de passe haché en Argon2 + code à 6 chiffres (TOTP), blocage d'une adresse après
+    5 échecs pendant 15 minutes et blocage général après 20 échecs en une heure,
+    déconnexion après 1 heure d'inactivité.
+- Générateur de mot de passe et de QR code dans *Réglages → Sécurité*.
+- Rien ne s'affiche avant la connexion ; bouton de déconnexion.
+- Configuration Streamlit durcie (protection XSRF, détails d'erreur masqués, import limité à 5 Mo).
+- README : procédure complète pour exposer l'appli en HTTPS via le Synology.
+
 ## 2.0.0
 
 - **Journal des opérations** : achats, ventes, dividendes, frais, versements et retraits, saisis

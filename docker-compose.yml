@@ -5,7 +5,9 @@ services:
     image: ghcr.io/jgondellier/pea-tracker:latest
     container_name: pea-tracker
     ports:
-      - "8501:8501"           # change le 1er nombre si 8501 est déjà pris sur le NAS
+      # Accès direct en réseau local. Si tu exposes l'appli via le proxy inversé du Synology,
+      # remplace par "127.0.0.1:8501:8501" : elle ne sera plus joignable qu'en HTTPS.
+      - "8501:8501"
     env_file: rapport.env
     volumes:
       - ./data:/srv/data      # opérations, réglages : restent sur le NAS

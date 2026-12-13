@@ -1,11 +1,14 @@
 """PEA Tracker — suivi de PEA : positions, frais, gains réalisés et latents, signaux, historique."""
 from __future__ import annotations
 
+import os
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 import analyse
+import auth
 import data
 import frais
 import journal
@@ -14,6 +17,8 @@ import rapport
 import signals
 
 st.set_page_config(page_title="PEA Tracker", page_icon="📈", layout="wide")
+auth.exiger(st)          # rien ne s'affiche tant que l'utilisateur n'est pas authentifié
+auth.bouton_deconnexion(st)
 
 COULEURS = {"VENDRE": "#d62728", "ALLÉGER": "#ff7f0e", "CONSERVER": "#7f7f7f", "RENFORCER": "#2ca02c"}
 VERT, ROUGE = "#2ca02c", "#d62728"
@@ -447,3 +452,37 @@ with t_regl:
                      "relance le projet. Ou active Watchtower (voir le README) pour un bouton ici.")
     else:
         st.write(f"✅ À jour (dernière version publiée : {rel['version']}).")
+
+    st.subheader("Sécurité")
+    m = auth.mode()
+    if m == "google":
+        st.write(f"Connexion par compte Google. Comptes autorisés : {', '.join(sorted(auth.emails_autorises())) or 'aucun'}.")
+    elif m == "motdepasse":
+        st.write("Connexion par mot de passe" + (" et code à 6 chiffres." if os.environ.get("AUTH_TOTP_SECRET") else
+                 " **sans code à 6 chiffres** : ajoute AUTH_TOTP_SECRET pour plus de sécurité."))
+    else:
+        st.warning("Aucune authentification : n'expose pas l'appli sur Internet dans cet état. "
+                   "Génère ta configuration ci-dessous (ou choisis la connexion Google, voir le README).")
+        with st.form("generer_auth"):
+            a = st.text_input("Mot de passe (12 caractères minimum)", type="password")
+            b = st.text_input("Confirme", type="password")
+            go_ = st.form_submit_button("Générer")
+        if go_:
+            if len(a) < 12:
+                st.error("12 caractères minimum.")
+            elif a != b:
+                st.error("Les deux saisies diffèrent.")
+            else:
+                secret = auth.nouveau_secret_totp()
+                st.write("1. Scanne ce QR code avec ton appli d'authentification "
+                         "(Google Authenticator, Microsoft Authenticator, Bitwarden…) :")
+                import io
+                import qrcode
+                buf = io.BytesIO()
+                qrcode.make(auth.uri_totp(secret)).save(buf, format="PNG")
+                st.image(buf.getvalue(), width=220)
+                st.caption(f"Ou saisis la clé à la main : {secret}")
+                st.write("2. Ajoute ces lignes dans `rapport.env`, puis arrête et redémarre le projet :")
+                st.code(f"AUTH_MODE=motdepasse\nAUTH_PASSWORD_HASH={auth.encoder_hachage(auth.hacher(a))}\n"
+                        f"AUTH_TOTP_SECRET={secret}", language="bash")
+                st.caption("Le mot de passe n'est ni stocké ni envoyé : seul son hachage Argon2 apparaît ici.")
