@@ -115,3 +115,24 @@ def test_libelles():
     assert im.type_depuis_libelle(ENC) == "DIVIDENDE"
     assert im.type_depuis_libelle(TAXE) == "TTF"
     assert im.nombre("-1 234,56 €") == -1234.56 and im.nombre("1,234.56") == 1234.56
+
+
+def test_encodages_et_csv_de_l_appli():
+    contenu, _ = export_fortuneo("csv")                     # Windows-1252, comme le vrai export
+    texte = contenu.decode("cp1252")
+    for donnees in (contenu, texte.encode("utf-16"), texte.encode("utf-8")):
+        brut = im.lire(donnees, "export.csv")
+        assert len(im.a_importer(im.preparer(brut, im.deviner_colonnes(list(brut.columns)), {},
+                                             pd.DataFrame(columns=journal.COLONNES)))) == 15
+
+
+def test_reimport_du_csv_exporte_par_l_appli():
+    import fixtures
+    ops = journal.normaliser(fixtures.operations_demo())
+    csv = ops.assign(date=ops["date"].dt.strftime("%Y-%m-%d")).to_csv(index=False).encode()
+    brut = im.lire(csv, "operations.csv")
+    prep = im.preparer(brut, im.deviner_colonnes(list(brut.columns)), {}, pd.DataFrame(columns=journal.COLONNES))
+    relu = journal.normaliser(im.a_importer(prep))
+    assert len(relu) == len(ops)
+    assert journal.calculer(relu).total("pv_realisee_nette") == pytest.approx(
+        journal.calculer(ops).total("pv_realisee_nette"))

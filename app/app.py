@@ -449,17 +449,8 @@ with t_ops:
     export = journal.normaliser(ops).assign(date=lambda x: x["date"].dt.strftime("%Y-%m-%d"))
     c[1].download_button("⬇️ Exporter en CSV", export.to_csv(index=False).encode("utf-8"),
                          "operations.csv", "text/csv")
-    with c[2].popover("⬆️ Importer un CSV"):
-        st.write("Colonnes : " + ", ".join(journal.COLONNES) + ". Dates JJ/MM/AAAA ou AAAA-MM-JJ.")
-        fichier = st.file_uploader("Fichier CSV", type=["csv"])
-        mode = st.radio("Mode", ["Ajouter aux opérations existantes", "Remplacer toutes les opérations"])
-        if fichier is not None and st.button("Importer"):
-            nouv = journal.normaliser(pd.read_csv(fichier, sep=None, engine="python", dtype=str))
-            base = ops if mode.startswith("Ajouter") else ops.iloc[0:0]
-            data.sauver_operations(pd.concat([base, nouv], ignore_index=True))
-            st.cache_data.clear()
-            st.success(f"{len(nouv)} opérations importées.")
-            st.rerun()
+    c[2].caption("Pour importer un fichier (export Fortuneo ou CSV exporté ici) : section "
+                 "« Importer un historique » en haut de cet onglet.")
 
 # ================================================================== Réglages
 with t_regl:

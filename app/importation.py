@@ -98,6 +98,8 @@ def _lire_brut(contenu: bytes, nom: str) -> pd.DataFrame:
     if ext in ("xlsx", "xlsm", "xls"):
         return pd.read_excel(io.BytesIO(contenu), header=None, dtype=str,
                              engine="openpyxl" if ext != "xls" else "xlrd")
+    if contenu[:2] in (b"\xff\xfe", b"\xfe\xff"):   # « Texte Unicode » d'Excel
+        contenu = contenu.decode("utf-16").encode("utf-8")
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             texte = contenu.decode(enc)

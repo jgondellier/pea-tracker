@@ -1,5 +1,12 @@
 # Nouveautés
 
+## 2.2.1
+
+- Correction : l'import d'un export Fortuneo plantait (« UnicodeDecodeError ») avec l'ancien
+  bouton « Importer un CSV », qui ne lisait que l'UTF-8 alors que Fortuneo exporte en
+  Windows-1252. Ce bouton est supprimé : un seul import, « Importer un historique », lit
+  l'export Fortuneo comme le CSV exporté par l'appli, quel que soit l'encodage.
+
 ## 2.2.0
 
 - **Import de l'historique Fortuneo** (Excel ou CSV), onglet *Opérations* :
