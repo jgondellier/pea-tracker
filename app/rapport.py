@@ -185,6 +185,7 @@ def executer(histo=None) -> str:
 # ------------------------------------------------------------------ tâches de fond
 ETAT_ALERTES = data.DATA_DIR / "alertes.json"
 ETAT_PLANIF = data.DATA_DIR / "planificateur.json"
+DEMANDES = data.DATA_DIR / "demandes.json"      # déposées par l'appli, traitées ici (l'appli n'a aucun secret)
 DOSSIER_IMPORT = data.DATA_DIR / "import"
 JOURNAL_IMPORT = data.DATA_DIR / "import" / "journal.json"
 SEANCE = ((9, 15), (17, 45))          # surveillance des signaux pendant la séance Euronext (+ marge)
@@ -251,12 +252,39 @@ def tick(maintenant: datetime, etat: dict, histo=None) -> dict:
     etat = dict(etat)
     jour = maintenant.date().isoformat()
     bourse = jour_de_bourse(maintenant.date())
+    etat["vu"] = maintenant.isoformat()
+    etat["mail_configure"] = config_smtp() is not None
+    etat["mail_destinataire"] = (config_smtp() or {}).get("MAIL_TO", "")
+    etat["notif_mode"] = notifications.mode()
+    etat["rapport_heure"] = os.environ.get("RAPPORT_HEURE", "18:00")
+    etat["alertes_intervalle"] = INTERVALLE_ALERTES_MIN
 
-    # 1. dossier d'import (tous les jours)
-    try:
-        importer_depot()
-    except Exception as e:
-        print(f"Import automatique : {e}", flush=True)
+    # 0. demandes faites depuis l'appli (test de notification, rapport immédiat)
+    demandes = _lire(DEMANDES, {})
+    if demandes:
+        DEMANDES.unlink(missing_ok=True)
+        resultats = etat.get("resultats", {})
+        if "test_notification" in demandes:
+            try:
+                notifications.envoyer("PEA · test", "Les notifications du PEA fonctionnent.", "info", "pea-test")
+                resultats["test_notification"] = f"{maintenant:%d/%m %H:%M} : notification envoyée"
+            except Exception as e:
+                resultats["test_notification"] = f"{maintenant:%d/%m %H:%M} : échec ({e})"
+        if "rapport" in demandes:
+            try:
+                resultats["rapport"] = f"{maintenant:%d/%m %H:%M} : {executer(histo)}"
+            except Exception as e:
+                resultats["rapport"] = f"{maintenant:%d/%m %H:%M} : échec ({e})"
+        etat["resultats"] = resultats
+
+    # 1. dossier d'import (tous les jours, toutes les 5 minutes)
+    dernier_import = etat.get("import")
+    if dernier_import is None or (maintenant - datetime.fromisoformat(dernier_import)).total_seconds() >= 300:
+        try:
+            importer_depot()
+        except Exception as e:
+            print(f"Import automatique : {e}", flush=True)
+        etat["import"] = maintenant.isoformat()
 
     # 2. alertes pendant la séance
     if bourse and notifications.configure():
@@ -283,7 +311,14 @@ def tick(maintenant: datetime, etat: dict, histo=None) -> dict:
     return etat
 
 
-def planificateur(pas_s: int = 300) -> None:
+def demander(action: str) -> None:
+    """Appelé par l'appli : enregistre une demande que pea-rapport exécutera à son prochain passage."""
+    d = _lire(DEMANDES, {})
+    d[action] = datetime.now(PARIS).isoformat()
+    _ecrire(DEMANDES, d)
+
+
+def planificateur(pas_s: int = 60) -> None:
     import notifications
 
     DOSSIER_IMPORT.mkdir(parents=True, exist_ok=True)

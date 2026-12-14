@@ -1,6 +1,6 @@
 """Authentification de l'appli.
 
-Deux modes, choisis par variables d'environnement (fichier rapport.env) :
+Deux modes, choisis par variables d'environnement (fichier app.env) :
 
 - google : connexion par compte Google (OpenID Connect, via st.login). La double
   authentification est celle de ton compte Google. Seules les adresses de
@@ -42,6 +42,20 @@ def mode() -> str:
 
 
 # ---------------------------------------------------------------- limitation des tentatives
+def est_local(ip: str) -> bool:
+    """Adresse du réseau local (ou inconnue faute de proxy) : jamais comptée dans le blocage général,
+    pour qu'un attaquant extérieur ne puisse pas empêcher le propriétaire de se connecter de chez lui."""
+    import ipaddress
+
+    if ip == "local":
+        return True
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return a.is_private or a.is_loopback or a.is_link_local
+
+
 @dataclass
 class Limiteur:
     echecs_ip: dict[str, list[float]] = field(default_factory=dict)
@@ -53,7 +67,7 @@ class Limiteur:
         t = maintenant or time.time()
         with self.verrou:
             self.echecs_global = [x for x in self.echecs_global if t - x < FENETRE_GLOBALE_S]
-            if len(self.echecs_global) >= MAX_ECHECS_GLOBAL:
+            if len(self.echecs_global) >= MAX_ECHECS_GLOBAL and not est_local(ip):
                 return int(FENETRE_GLOBALE_S - (t - self.echecs_global[0]))
             recents = [x for x in self.echecs_ip.get(ip, []) if t - x < BLOCAGE_IP_S]
             self.echecs_ip[ip] = recents
@@ -65,7 +79,8 @@ class Limiteur:
         t = maintenant or time.time()
         with self.verrou:
             self.echecs_ip.setdefault(ip, []).append(t)
-            self.echecs_global.append(t)
+            if not est_local(ip):
+                self.echecs_global.append(t)
 
     def succes(self, ip: str) -> None:
         with self.verrou:
@@ -286,7 +301,7 @@ def _cli() -> None:
             break
         print("Les deux saisies diffèrent.")
     secret = nouveau_secret_totp()
-    print("\nÀ copier dans rapport.env :\n")
+    print("\nÀ copier dans app.env :\n")
     print("AUTH_MODE=motdepasse")
     print(f"AUTH_PASSWORD_HASH={encoder_hachage(hacher(a))}")
     print(f"AUTH_TOTP_SECRET={secret}")

@@ -13,7 +13,6 @@ import auth
 import backtest
 import comparaison
 import fiscalite
-import notifications
 import repartition
 import data
 import frais
@@ -809,32 +808,30 @@ with t_regl:
             data.sauver_config(cfg | {"date_ouverture": d_ouv.isoformat() if d_ouv else None})
             st.rerun()
 
-    st.subheader("Notifications Home Assistant")
-    if notifications.configure():
-        st.write(f"Alertes envoyées via **{os.environ.get('HA_SERVICE', 'script.notifier')}** quand un signal "
-                 f"change pendant la séance (vérification toutes les {rapport.INTERVALLE_ALERTES_MIN} min), "
-                 "et compte rendu des imports automatiques.")
-        if st.button("🔔 Envoyer une notification de test"):
-            try:
-                notifications.envoyer("PEA · test", "Les notifications du PEA fonctionnent.", "info", "pea-test")
-                st.success("Envoyée : vérifie ton téléphone.")
-            except Exception as e:
-                st.error(f"Échec : {e}")
+    st.subheader("Notifications et rapport mail")
+    st.caption("Les envois sont faits par le conteneur pea-rapport, le seul à détenir les paramètres de "
+               "messagerie et de Home Assistant : l'appli exposée sur Internet n'a aucun de ces secrets.")
+    planif = rapport._lire(rapport.ETAT_PLANIF, {})
+    vu = pd.to_datetime(planif.get("vu")) if planif.get("vu") else None
+    if vu is None or (pd.Timestamp.now(tz=vu.tz) - vu).total_seconds() > 600:
+        st.warning("Le conteneur pea-rapport ne répond pas (aucune activité depuis 10 minutes). "
+                   "Vérifie qu'il tourne dans Container Manager.")
     else:
-        st.info("Non configuré : ajoute HA_URL et HA_TOKEN dans `rapport.env` (voir le README).")
-
-    st.subheader("Rapport quotidien par mail")
-    smtp = rapport.config_smtp()
-    if smtp is None:
-        st.info("Non configuré : remplis le fichier `rapport.env` puis redémarre le projet.")
-    else:
-        st.write(f"Envoi à **{smtp['MAIL_TO']}** chaque jour de bourse à "
-                 f"**{rapport.os.environ.get('RAPPORT_HEURE', '18:00')}**.")
-        if st.button("📧 Envoyer le rapport maintenant"):
-            try:
-                st.success(rapport.executer(histo))
-            except Exception as e:
-                st.error(f"Échec : {e}")
+        mode_n = {"webhook": "webhook Home Assistant ✅", "jeton": "jeton Home Assistant ⚠️ (passe au webhook, "
+                  "voir le README)", "aucun": "non configurées"}[planif.get("notif_mode", "aucun")]
+        st.write(f"**Notifications :** {mode_n}. Vérification des signaux toutes les "
+                 f"{planif.get('alertes_intervalle', 30)} min pendant la séance.")
+        st.write(f"**Rapport mail :** " + (f"à {planif.get('mail_destinataire')} chaque jour de bourse à "
+                 f"{planif.get('rapport_heure')}." if planif.get("mail_configure") else "non configuré."))
+    c = st.columns(2)
+    if c[0].button("🔔 Tester les notifications"):
+        rapport.demander("test_notification")
+        st.success("Demande enregistrée : la notification part dans la minute.")
+    if c[1].button("📧 Envoyer le rapport maintenant"):
+        rapport.demander("rapport")
+        st.success("Demande enregistrée : le mail part dans la minute.")
+    for cle_r, txt in planif.get("resultats", {}).items():
+        st.caption(("Test des notifications" if cle_r == "test_notification" else "Rapport") + f" : {txt}")
 
     st.subheader("Mise à jour")
     st.write(f"Version installée : **{version}**")
@@ -890,7 +887,7 @@ with t_regl:
                 qrcode.make(auth.uri_totp(secret)).save(buf, format="PNG")
                 st.image(buf.getvalue(), width=220)
                 st.caption(f"Ou saisis la clé à la main : {secret}")
-                st.write("2. Ajoute ces lignes dans `rapport.env`, puis arrête et redémarre le projet :")
+                st.write("2. Ajoute ces lignes dans `app.env`, puis arrête et redémarre le projet :")
                 st.code(f"AUTH_MODE=motdepasse\nAUTH_PASSWORD_HASH={auth.encoder_hachage(auth.hacher(a))}\n"
                         f"AUTH_TOTP_SECRET={secret}", language="bash")
                 st.caption("Le mot de passe n'est ni stocké ni envoyé : seul son hachage Argon2 apparaît ici.")

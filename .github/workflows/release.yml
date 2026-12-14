@@ -16,7 +16,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -31,7 +31,7 @@ jobs:
         if: steps.v.outputs.existe == '1'
         run: echo "v${{ steps.v.outputs.version }} existe déjà, rien à faire."
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         if: steps.v.outputs.existe != '1'
         with:
           python-version: "3.12"
@@ -39,14 +39,14 @@ jobs:
       - name: Tests
         if: steps.v.outputs.existe != '1'
         run: |
-          pip install -r requirements.txt pytest
+          pip install --require-hashes -r requirements.lock && pip install pytest
           python -m pytest -q
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
         if: steps.v.outputs.existe != '1'
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         if: steps.v.outputs.existe != '1'
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         if: steps.v.outputs.existe != '1'
         with:
           registry: ghcr.io
@@ -55,7 +55,7 @@ jobs:
 
       - name: Construire et publier l'image
         if: steps.v.outputs.existe != '1'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64

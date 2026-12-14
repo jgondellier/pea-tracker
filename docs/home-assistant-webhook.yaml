@@ -1,0 +1,27 @@
+# Automatisation Home Assistant qui reçoit les notifications du PEA Tracker.
+# Paramètres → Automatisations → Créer → « Modifier en YAML », colle ce contenu, enregistre.
+#
+# L'identifiant du webhook est un secret : remplace-le par une longue chaîne aléatoire
+# (par exemple avec un gestionnaire de mots de passe), puis mets dans rapport.env :
+#   HA_WEBHOOK_URL=http://IP-DE-HOME-ASSISTANT:8123/api/webhook/<identifiant>
+#
+# local_only: true → le webhook n'accepte que les appels venant de ton réseau local.
+alias: PEA Tracker - notifications
+description: Relaie les alertes du PEA Tracker vers script.notifier. Ne peut rien faire d'autre.
+mode: queued
+triggers:
+  - trigger: webhook
+    webhook_id: REMPLACE-MOI-par-une-longue-chaine-aleatoire
+    allowed_methods: [POST]
+    local_only: true
+conditions:
+  - condition: template
+    value_template: "{{ trigger.json is defined and trigger.json.message is defined }}"
+actions:
+  - action: script.notifier
+    data:
+      titre: "{{ trigger.json.titre | default('PEA') | truncate(80) }}"
+      message: "{{ trigger.json.message | truncate(300) }}"
+      niveau: "{{ trigger.json.niveau if trigger.json.niveau in ['important', 'info'] else 'info' }}"
+      cible: "{{ trigger.json.cible if trigger.json.cible in ['parents', 'famille'] else 'parents' }}"
+      tag: "{{ trigger.json.tag | default('pea') | truncate(40) }}"

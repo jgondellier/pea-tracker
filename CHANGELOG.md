@@ -1,5 +1,22 @@
 # Nouveautés
 
+## 2.5.1 — sécurité
+
+⚠️ Change la configuration : suis « Migrer depuis la 2.5.0 » dans le README.
+
+- **Home Assistant par webhook** : plus aucun jeton Home Assistant sur le NAS ; le webhook ne
+  peut que déclencher la notification (modèle d'automatisation fourni, local uniquement).
+- **Un fichier de secrets par conteneur** (`app.env`, `rapport.env`, `watchtower.env`). L'appli
+  exposée n'a plus ni mot de passe de messagerie ni accès à Home Assistant : ses boutons de test
+  passent une demande au conteneur `pea-rapport`, qui affiche aussi son état dans Réglages.
+- **Mise à jour sur demande** : Watchtower n'installe plus rien seul la nuit, seulement au clic.
+- **Chaîne de construction figée** : actions GitHub par empreinte, bibliothèques Python
+  verrouillées avec empreintes vérifiées à l'installation, Dependabot pour les mises à jour.
+- Appli liée à `127.0.0.1` (accès par le proxy HTTPS), `no-new-privileges` sur les conteneurs,
+  lecture des fichiers Excel protégée (defusedxml).
+- Le réseau local n'est plus compté dans le blocage général après 20 échecs : un attaquant ne
+  peut plus t'empêcher de te connecter depuis chez toi.
+
 ## 2.5.0
 
 - **Notifications Home Assistant** : pendant la séance (9 h 15 – 17 h 45, toutes les 30 min),

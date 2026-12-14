@@ -11,8 +11,9 @@ ENV APP_VERSION=${VERSION} \
     PYTHONUNBUFFERED=1
 
 WORKDIR /srv
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Versions exactes et empreintes vérifiées : un paquet modifié sur PyPI ferait échouer la construction
+COPY requirements.lock .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY .streamlit/ /srv/app/.streamlit/
 COPY app/ /srv/app/
 COPY VERSION /srv/VERSION

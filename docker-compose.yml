@@ -1,21 +1,27 @@
 # Installation sur le Synology : voir README.md.
 # L'image est construite par GitHub à chaque nouvelle version.
+#
+# Chaque conteneur ne reçoit que ses propres secrets :
+#   app.env         → l'appli (exposée sur Internet) : connexion, jeton Watchtower
+#   rapport.env     → pea-rapport : messagerie, webhook Home Assistant
+#   watchtower.env  → Watchtower : jeton de son API
 services:
   pea-tracker:
     image: ghcr.io/jgondellier/pea-tracker:latest
     container_name: pea-tracker
     ports:
-      # Accès direct en réseau local. Si tu exposes l'appli via le proxy inversé du Synology,
-      # remplace par "127.0.0.1:8501:8501" : elle ne sera plus joignable qu'en HTTPS.
-      - "8501:8501"
-    env_file: rapport.env
+      # Si l'appli est exposée via le proxy inversé du Synology, garde 127.0.0.1 : elle n'est alors
+      # joignable qu'en HTTPS. Pour un accès direct en réseau local, mets "8501:8501".
+      - "127.0.0.1:8501:8501"
+    env_file: app.env
     volumes:
-      - ./data:/srv/data      # opérations, réglages : restent sur le NAS
+      - ./data:/srv/data
+    security_opt: [no-new-privileges:true]
     labels:
       - com.centurylinklabs.watchtower.enable=true
     restart: unless-stopped
 
-  pea-rapport:                # rapport mail les jours de bourse
+  pea-rapport:                # mail, alertes, import automatique ; seul détenteur des secrets d'envoi
     image: ghcr.io/jgondellier/pea-tracker:latest
     container_name: pea-rapport
     command: ["python", "rapport.py"]
@@ -24,19 +30,22 @@ services:
     env_file: rapport.env
     volumes:
       - ./data:/srv/data
+    security_opt: [no-new-privileges:true]
     labels:
       - com.centurylinklabs.watchtower.enable=true
     restart: unless-stopped
 
-  # Mise à jour automatique (facultatif) : vérifie chaque nuit et active le bouton
-  # « Installer la mise à jour » dans l'appli. Ne touche qu'aux deux conteneurs ci-dessus.
+  # Mise à jour SUR DEMANDE : rien n'est installé tout seul ; le bouton « Mettre à jour » de l'appli
+  # appelle Watchtower. Pour une mise à jour automatique chaque nuit, ajoute à la commande :
+  #   --http-api-periodic-polls --schedule "0 0 4 * * *"
   watchtower:
     image: nickfedor/watchtower:latest
     container_name: pea-watchtower
-    command: --label-enable --cleanup --http-api-update --http-api-periodic-polls --schedule "0 0 4 * * *"
-    env_file: rapport.env     # WATCHTOWER_HTTP_API_TOKEN
+    command: --label-enable --cleanup --http-api-update
+    env_file: watchtower.env
     environment:
       - TZ=Europe/Paris
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped

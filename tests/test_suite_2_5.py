@@ -151,3 +151,57 @@ def test_repartition_et_concentration():
     assert t.set_index("Ticker").loc["DCAM.PA", "Zone"] == "Monde (corrigé)"
     constats = " ".join(repartition.concentration(t))
     assert "BNP pèse 70 %" in constats and "30 % en ETF" in constats
+
+
+# ------------------------------------------------------------------ 2.5.1 : sécurité
+def test_webhook_sans_jeton(monkeypatch):
+    import urllib.request
+    monkeypatch.delenv("HA_URL", raising=False)
+    monkeypatch.delenv("HA_TOKEN", raising=False)
+    monkeypatch.setenv("HA_WEBHOOK_URL", "http://ha:8123/api/webhook/secret")
+    vu = {}
+
+    class Rep:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def faux(req, timeout=0):
+        vu["url"], vu["corps"], vu["entetes"] = req.full_url, json.loads(req.data), dict(req.headers)
+        return Rep()
+
+    monkeypatch.setattr(urllib.request, "urlopen", faux)
+    assert notifications.mode() == "webhook"
+    notifications.envoyer("T", "M", "important", "pea-A")
+    assert vu["url"].endswith("/api/webhook/secret")
+    assert vu["corps"] == {"titre": "T", "message": "M", "niveau": "important", "tag": "pea-A", "cible": "parents"}
+    assert "Authorization" not in vu["entetes"]
+
+
+def test_demandes_de_l_appli_traitees_par_pea_rapport(donnees, monkeypatch):
+    monkeypatch.setattr(rapport, "DEMANDES", donnees / "demandes.json")
+    envois = []
+    monkeypatch.setattr(notifications, "envoyer", lambda *a, **k: envois.append(a))
+    monkeypatch.setattr(rapport, "executer", lambda h=None: "Rapport envoyé à moi@test.fr.")
+    rapport.demander("test_notification")
+    rapport.demander("rapport")
+    etat = rapport.tick(datetime(2026, 12, 19, 10, 0, tzinfo=rapport.PARIS), {})   # même un samedi
+    assert len(envois) == 1 and "envoyé" in etat["resultats"]["rapport"]
+    assert not (donnees / "demandes.json").exists()
+    assert etat["notif_mode"] == "jeton" and "vu" in etat
+
+
+def test_compose_un_secret_par_conteneur():
+    import yaml
+    from pathlib import Path
+    racine = Path(__file__).resolve().parent.parent
+    c = yaml.safe_load((racine / "docker-compose.yml").read_text())["services"]
+    assert c["pea-tracker"]["env_file"] == "app.env"
+    assert c["pea-rapport"]["env_file"] == "rapport.env"
+    assert c["watchtower"]["env_file"] == "watchtower.env"
+    assert "--http-api-periodic-polls" not in c["watchtower"]["command"]       # pas de mise à jour nocturne
+    assert all("no-new-privileges:true" in s.get("security_opt", []) for s in c.values())
+    app_env = (racine / "app.env.example").read_text()
+    assert "SMTP_PASSWORD" not in app_env and "HA_TOKEN" not in app_env and "HA_WEBHOOK_URL" not in app_env
+    for f in ["app.env", "rapport.env", "watchtower.env"]:
+        assert f in (racine / ".gitignore").read_text()

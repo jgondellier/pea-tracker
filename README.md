@@ -23,10 +23,18 @@ Prérequis : DSM 7.2 ou plus, paquet **Container Manager** (Centre de paquets).
 
 1. **File Station** → dossier partagé `docker` → crée le dossier `pea-tracker`, et dedans un
    dossier `data`.
-2. Dépose dans `docker/pea-tracker` les fichiers `docker-compose.yml` et `rapport.env.example`
-   de ce dépôt. Renomme `rapport.env.example` en **`rapport.env`** et remplis-le (voir
-   [Rapport quotidien](#rapport-quotidien-par-mail)). Change au minimum
-   `WATCHTOWER_HTTP_API_TOKEN` en une longue chaîne aléatoire.
+2. Dépose dans `docker/pea-tracker` le fichier `docker-compose.yml` et les trois modèles de
+   secrets, renommés sans `.example` :
+
+   | Fichier | Conteneur | Contient |
+   |---|---|---|
+   | `app.env` | pea-tracker (exposé) | connexion à l'appli, jeton Watchtower |
+   | `rapport.env` | pea-rapport | messagerie, webhook Home Assistant |
+   | `watchtower.env` | Watchtower | jeton Watchtower (le même que dans `app.env`) |
+
+   Choisis pour `WATCHTOWER_HTTP_API_TOKEN` une longue chaîne aléatoire. Dans File Station,
+   clic droit sur chaque fichier `.env` → **Propriétés → Autorisation** : retire l'accès à tout
+   autre utilisateur que toi.
 3. **Container Manager** → **Projet** → **Créer** :
    - Nom : `pea-tracker`
    - Chemin : `/docker/pea-tracker`
@@ -35,8 +43,10 @@ Prérequis : DSM 7.2 ou plus, paquet **Container Manager** (Centre de paquets).
 
    Container Manager télécharge l'image depuis `ghcr.io/jgondellier/pea-tracker` et démarre trois
    conteneurs : `pea-tracker` (l'appli), `pea-rapport` (le mail) et `pea-watchtower` (les mises à jour).
-4. Ouvre `http://IP-DU-NAS:8501`. Si le pare-feu DSM est actif : **Panneau de configuration →
-   Sécurité → Pare-feu**, autorise le port 8501 pour ton réseau local.
+4. Par défaut, l'appli n'écoute que sur le NAS lui-même (`127.0.0.1:8501`) : on y accède par
+   le proxy inversé en HTTPS (voir [Exposer sur Internet](#exposer-sur-internet)), y compris
+   depuis la maison. Pour un simple accès local sans proxy, remplace dans `docker-compose.yml`
+   `"127.0.0.1:8501:8501"` par `"8501:8501"` et ouvre `http://IP-DU-NAS:8501`.
 
 **Tes données** (`operations.csv`, `config.yaml`) sont dans `/docker/pea-tracker/data` et
 ne quittent jamais le NAS. Inclus ce dossier dans Hyper Backup.
@@ -71,7 +81,7 @@ authentification de ton compte Google s'applique, session de 30 jours.
 3. **Identifiants → Créer des identifiants → ID client OAuth** : type *Application Web*,
    URI de redirection autorisé : `https://pea.TONNOM.synology.me/oauth2callback`
    (le domaine de l'étape 2 ci-dessous).
-4. Dans `rapport.env` :
+4. Dans `app.env` :
    ```
    AUTH_MODE=google
    AUTH_REDIRECT_URI=https://pea.TONNOM.synology.me/oauth2callback
@@ -87,7 +97,7 @@ authentification de ton compte Google s'applique, session de 30 jours.
 tant qu'aucune connexion n'est configurée, donc en réseau local). Choisis un mot de passe de
 12 caractères ou plus, scanne le QR code avec ton appli d'authentification (Google
 Authenticator, Microsoft Authenticator, Bitwarden…) et copie les trois lignes affichées dans
-`rapport.env`. En ligne de commande : `docker exec -it pea-tracker python auth.py`.
+`app.env`. En ligne de commande : `docker exec -it pea-tracker python auth.py`.
 Protections : hachage Argon2, blocage d'une adresse 15 min après 5 échecs, blocage général
 après 20 échecs en une heure, déconnexion après 1 h d'inactivité. La connexion est à refaire
 à chaque rechargement de la page.
@@ -137,10 +147,10 @@ pas répondre.
 ## Mettre à jour
 
 L'appli vérifie GitHub toutes les 6 heures et affiche un bandeau quand une version sort.
-
-- **Automatique** : Watchtower vérifie chaque nuit à 4 h et installe la nouvelle image.
-- **Tout de suite** : onglet **Réglages → Mise à jour → Installer la mise à jour**. L'appli
-  redémarre ; recharge la page au bout d'une minute.
+**Rien n'est installé sans ton clic** sur **Mettre à jour** : tu lis d'abord les nouveautés.
+Pour une installation automatique chaque nuit, ajoute à la commande de Watchtower
+`--http-api-periodic-polls --schedule "0 0 4 * * *"` (au prix d'une confiance totale dans la
+chaîne GitHub, voir [Sécurité](#sécurité)).
 - **Sans Watchtower** (si tu supprimes ce service du `docker-compose.yml`) : Container Manager →
   **Projet** → `pea-tracker` → **Arrêter** → onglet **Image** → `ghcr.io/jgondellier/pea-tracker`
   → **Mettre à jour** → relance le projet.
@@ -289,14 +299,18 @@ formule Fortuneo.
 
 ## Notifications Home Assistant
 
-Dans `rapport.env` :
+Par **webhook** : Home Assistant reçoit les alertes sur une adresse secrète qui ne peut
+déclencher qu'une automatisation d'envoi de notification. Aucun jeton Home Assistant (qui
+donnerait tous les droits sur la maison) n'est stocké sur le NAS.
 
-```
-HA_URL=http://IP-DE-HOME-ASSISTANT:8123
-HA_TOKEN=<jeton d'accès longue durée : profil HA → Sécurité>
-HA_SERVICE=script.notifier          # ou notify.mobile_app_ton_telephone
-HA_CIBLE=parents                    # champ « cible » de script.notifier
-```
+1. Home Assistant → Paramètres → Automatisations → Créer → *Modifier en YAML* : colle
+   [`docs/home-assistant-webhook.yaml`](docs/home-assistant-webhook.yaml) en remplaçant
+   `webhook_id` par une longue chaîne aléatoire. L'automatisation n'accepte que les appels du
+   réseau local, et seulement les niveaux *important* et *info* (jamais *critique*).
+2. Dans `rapport.env` : `HA_WEBHOOK_URL=http://IP-DE-HOME-ASSISTANT:8123/api/webhook/<la chaîne>`.
+3. Redémarre le projet, puis *Réglages → Tester les notifications*.
+
+L'ancienne méthode (`HA_URL` + `HA_TOKEN`) fonctionne encore mais est signalée comme déconseillée.
 
 Pendant la séance (jours de bourse, 9 h 15 – 17 h 45), les signaux sont recalculés toutes les
 30 minutes (`ALERTES_INTERVALLE_MIN`) ; une notification part quand une ligne passe à VENDRE
@@ -331,10 +345,37 @@ applications.
 `rapport.env` : Container Manager → Projet → **Arrêter** puis **Démarrer**. Bouton de test dans
 *Réglages*.
 
+## Sécurité
+
+| Couche | Protection |
+|---|---|
+| Accès | connexion obligatoire (Google ou mot de passe Argon2 + code TOTP), blocage après 5 échecs par adresse et 20 échecs extérieurs par heure (le réseau local n'est jamais bloqué par ce compteur général) |
+| Transport | HTTPS via le proxy inversé du Synology, appli liée à `127.0.0.1` |
+| Secrets | un fichier par conteneur ; l'appli exposée n'a ni mot de passe de messagerie ni accès à Home Assistant (elle demande les envois à `pea-rapport`) |
+| Home Assistant | webhook local qui ne peut que notifier, au lieu d'un jeton tout-puissant |
+| Mise à jour | sur demande ; actions GitHub figées par empreinte, bibliothèques Python verrouillées avec empreintes (`requirements.lock`), mises à jour proposées par Dependabot |
+| Conteneurs | `no-new-privileges` ; Watchtower seul à accéder à Docker, son interface n'est pas exposée |
+| Données | opérations et réglages restent sur le NAS, jamais dans le dépôt |
+
+À faire de ton côté : **double authentification sur ton compte GitHub** (Settings → Password
+and authentication), droits limités sur les fichiers `.env`, et vérifier ce qu'affiche le port
+443 du NAS quand on l'appelle par son adresse IP (rien d'autre que l'appli ne doit être exposé).
+
+### Migrer depuis la 2.5.0
+
+1. Remplace `docker-compose.yml` par celui de ce dépôt.
+2. Crée `app.env`, `rapport.env` et `watchtower.env` à partir des modèles en répartissant ton
+   ancien `rapport.env` : connexion (`AUTH_*`, `GOOGLE_*`) → `app.env` ; messagerie →
+   `rapport.env` ; `WATCHTOWER_HTTP_API_TOKEN` → `app.env` **et** `watchtower.env`.
+3. Remplace `HA_URL`/`HA_TOKEN` par `HA_WEBHOOK_URL` (voir Notifications), puis **révoque
+   l'ancien jeton** dans ton profil Home Assistant.
+4. Container Manager → Projet → `pea-tracker` → **Arrêter**, puis **Construire** (ou Action →
+   Nettoyer puis Démarrer) pour prendre en compte le nouveau fichier.
+
 ## Développer
 
 ```bash
-pip install -r requirements.txt pytest
+pip install --require-hashes -r requirements.lock && pip install pytest
 python -m pytest                      # tests (sans réseau)
 cd app && PEA_DATA_DIR=../data streamlit run app.py
 # ou avec Docker, à partir du code local :
@@ -360,7 +401,9 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ## Publier une nouvelle version
 
 1. Modifie le code, ajoute une section `## X.Y.Z` en haut de `CHANGELOG.md`.
-2. Mets le même numéro dans `VERSION` et pousse sur `main`.
+2. Si `requirements.txt` a changé : `uv pip compile requirements.txt --universal --python-version 3.12
+   --generate-hashes -o requirements.lock`.
+3. Mets le même numéro dans `VERSION` et pousse sur `main`.
 
 Le workflow *Publier une version* lance les tests, construit l'image (amd64 et arm64), la publie
 sur `ghcr.io/jgondellier/pea-tracker` (`X.Y.Z` et `latest`) et crée la release GitHub avec les

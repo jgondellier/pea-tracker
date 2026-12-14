@@ -1,11 +1,12 @@
-"""Notifications sur le téléphone via Home Assistant (API REST).
+"""Notifications sur le téléphone via Home Assistant.
 
-Variables d'environnement (rapport.env) :
-  HA_URL      adresse de Home Assistant vue depuis le NAS, ex. http://192.168.1.20:8123
-  HA_TOKEN    jeton d'accès longue durée (profil HA → Sécurité → Jetons d'accès longue durée)
-  HA_SERVICE  service à appeler : un script (ex. script.notifier) ou un service notify
-              (ex. notify.mobile_app_mon_telephone). Défaut : script.notifier
-  HA_CIBLE    pour script.notifier : parents / famille (défaut parents)
+Méthode recommandée : un WEBHOOK dédié (rapport.env)
+  HA_WEBHOOK_URL  ex. http://192.168.1.20:8123/api/webhook/pea-xxxxxxxx
+  Le webhook ne peut déclencher qu'une automatisation, qui envoie la notification : aucun jeton
+  Home Assistant n'est stocké sur le NAS. Voir docs/home-assistant-webhook.yaml.
+
+Méthode de secours : l'API avec un jeton (déconseillée : un jeton HA donne TOUS les droits)
+  HA_URL, HA_TOKEN, HA_SERVICE (script.notifier par défaut ou notify.xxx), HA_CIBLE (parents).
 """
 from __future__ import annotations
 
@@ -16,8 +17,16 @@ import urllib.request
 NIVEAUX = {"VENDRE": "important", "ALLÉGER": "info", "RENFORCER": "info", "IMPORT": "info", "ERREUR": "important"}
 
 
+def mode() -> str:
+    if os.environ.get("HA_WEBHOOK_URL", "").strip():
+        return "webhook"
+    if os.environ.get("HA_URL", "").strip() and os.environ.get("HA_TOKEN", "").strip():
+        return "jeton"
+    return "aucun"
+
+
 def configure() -> bool:
-    return bool(os.environ.get("HA_URL", "").strip() and os.environ.get("HA_TOKEN", "").strip())
+    return mode() != "aucun"
 
 
 def _service() -> tuple[str, str]:
@@ -42,12 +51,19 @@ def charge(titre: str, message: str, niveau: str = "info", tag: str = "") -> tup
 
 
 def envoyer(titre: str, message: str, niveau: str = "info", tag: str = "", timeout: float = 10) -> None:
-    if not configure():
-        raise RuntimeError("Home Assistant non configuré (HA_URL et HA_TOKEN).")
-    chemin, corps = charge(titre, message, niveau, tag)
-    req = urllib.request.Request(
-        os.environ["HA_URL"].rstrip("/") + chemin, data=json.dumps(corps).encode(), method="POST",
-        headers={"Authorization": f"Bearer {os.environ['HA_TOKEN'].strip()}", "Content-Type": "application/json"})
+    m = mode()
+    if m == "aucun":
+        raise RuntimeError("Home Assistant non configuré (HA_WEBHOOK_URL).")
+    if m == "webhook":
+        corps = {"titre": titre, "message": message, "niveau": niveau, "tag": tag,
+                 "cible": os.environ.get("HA_CIBLE", "parents")}
+        req = urllib.request.Request(os.environ["HA_WEBHOOK_URL"].strip(), data=json.dumps(corps).encode(),
+                                     method="POST", headers={"Content-Type": "application/json"})
+    else:
+        chemin, corps = charge(titre, message, niveau, tag)
+        req = urllib.request.Request(
+            os.environ["HA_URL"].rstrip("/") + chemin, data=json.dumps(corps).encode(), method="POST",
+            headers={"Authorization": f"Bearer {os.environ['HA_TOKEN'].strip()}", "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         if r.status >= 300:
             raise RuntimeError(f"Home Assistant a répondu {r.status}")
