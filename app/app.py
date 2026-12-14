@@ -10,6 +10,8 @@ import streamlit as st
 
 import analyse
 import auth
+import backtest
+import comparaison
 import data
 import frais
 import importation
@@ -84,8 +86,8 @@ if st.session_state.get("maj_lancee") and time.time() - st.session_state["maj_la
             "Recharge la page dans une à deux minutes.")
 
 st.title("📈 Mon PEA")
-t_bord, t_detail, t_histo, t_ops, t_regl = st.tabs(
-    ["Tableau de bord", "Détail d'une ligne", "Historique & gains", "Opérations", "Réglages"])
+t_bord, t_detail, t_histo, t_analyse, t_ops, t_regl = st.tabs(
+    ["Tableau de bord", "Détail d'une ligne", "Historique & gains", "Analyse", "Opérations", "Réglages"])
 
 # ================================================================== Tableau de bord
 with t_bord:
@@ -291,6 +293,144 @@ with t_histo:
             st.write(f"Les frais (payés + vente estimée) représentent "
                      f"**{(rs['frais_payes'] + rs['frais_vente_estimes']) / gains_bruts * 100:.1f} %** "
                      f"de tes gains avant frais.")
+
+# ================================================================== Analyse
+def pct_tri(x):
+    return "—" if x is None or pd.isna(x) else f"{x * 100:+.1f} %/an".replace(".", ",")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def bt_tester(lignes, _historiques, cle_histo, cfg_bt):
+    return backtest.tester(lignes, _historiques, cfg_bt)
+
+
+with t_analyse:
+    if an.journal.etats == [] or an.serie.empty:
+        st.info("Importe ou saisis tes opérations pour lancer l'analyse.")
+    else:
+        # ---------------------------------------------------- 1. face à un ETF
+        st.subheader("Face à un ETF Monde")
+        st.caption("Chaque euro investi dans un achat (frais compris) est placé le même jour dans l'ETF de "
+                   "référence ; chaque euro récupéré par une vente en est retiré le même jour. Même argent, mêmes "
+                   "dates : seul le choix des titres diffère.")
+        refs = dict(comparaison.REFERENCES)
+        if cfg["reference"] not in refs:
+            refs[cfg["reference"]] = cfg["reference"]
+        ref = st.selectbox("ETF de référence", list(refs), index=list(refs).index(cfg["reference"]),
+                           format_func=lambda t: f"{refs[t]} ({t})")
+        if ref != cfg["reference"]:
+            data.sauver_config(cfg | {"reference": ref})
+            cfg["reference"] = ref
+        debut_ops = an.journal.etats[0]["date"]
+        try:
+            h_ref = histo(ref, cfg["historique"], debut_ops)
+            cmp_ = comparaison.comparer(an, h_ref["Close"], ref, cfg)
+        except Exception as e:
+            cmp_ = None
+            st.warning(f"Cours de {ref} indisponibles : {e}")
+        if cmp_:
+            for a in cmp_.alertes:
+                st.caption("⚠️ " + a)
+            ecart = cmp_.gain_toi - cmp_.gain_ref
+            c = st.columns(3)
+            c[0].metric("Ton gain net", eur(cmp_.gain_toi, True), pct_tri(cmp_.tri_toi), delta_color="off")
+            c[1].metric(f"Même argent dans {ref}", eur(cmp_.gain_ref, True), pct_tri(cmp_.tri_ref), delta_color="off")
+            c[2].metric("Écart", eur(ecart, True),
+                        "tes choix font mieux" if ecart > 0 else "l'ETF fait mieux",
+                        delta_color="normal" if ecart > 0 else "inverse")
+            st.caption(f"Sur {cmp_.duree_jours} jours, {eur(cmp_.investi)} investis au total. "
+                       "Le taux annualisé (TRI) tient compte des dates de chaque achat et vente.")
+            fig = go.Figure()
+            for nom, coul in zip(cmp_.serie.columns, ["#222", "#1f77b4"]):
+                fig.add_trace(go.Scatter(x=cmp_.serie.index, y=cmp_.serie[nom], name=nom, line=dict(color=coul, width=2)))
+            fig.update_layout(title="Gain cumulé (avant frais de vente)", height=340, margin=dict(t=40, b=0, l=0, r=0),
+                              legend=dict(orientation="h"), yaxis_title="€")
+            st.plotly_chart(fig, width="stretch")
+            if not cmp_.par_ligne.empty:
+                st.markdown("**Ligne par ligne** : chaque ligne face au même argent placé dans l'ETF aux mêmes dates")
+                st.dataframe(fmt_table(cmp_.par_ligne.drop(columns="Ticker"),
+                                       euros=["Investi", "Gain de la ligne", "Même argent dans la référence", "Écart"])
+                             .map(couleur_signe, subset=["Gain de la ligne", "Même argent dans la référence", "Écart"]),
+                             hide_index=True, width="stretch")
+
+        # ---------------------------------------------------- 2. test des signaux
+        st.subheader("Tester les signaux sur le passé")
+        st.caption("Si tu avais suivi les signaux à la lettre (vendre, alléger de moitié, renforcer du montant "
+                   "de l'achat initial, racheter quand la tendance redevient haussière), aurais-tu fait "
+                   "mieux qu'en conservant ? Chaque jour, seules les données connues ce jour-là sont utilisées. "
+                   "Frais déduits à chaque ordre.")
+        mode = st.radio("Période", ["Depuis mes achats", "Sur plusieurs années"], horizontal=True)
+        tickers_bt = sorted(an.journal.positions)
+        if mode == "Depuis mes achats":
+            mv = comparaison._mouvements(an.journal)
+            premiers = mv[mv["investi"] > 0].sort_values("date").groupby("ticker").first()
+            lignes_bt = [(t, r["date"], float(r["investi"])) for t, r in premiers.iterrows() if t in an.historiques]
+            hist_bt = an.historiques
+        else:
+            n = st.slider("Années", 1, 5, int(cfg["backtest_annees"]))
+            debut_bt = pd.Timestamp.today().normalize() - pd.DateOffset(years=n)
+            hist_bt = {}
+            for t in tickers_bt:
+                try:
+                    hist_bt[t] = histo(t, "5y", debut_bt)
+                except Exception as e:
+                    st.caption(f"{t} : cours indisponibles ({e})")
+            lignes_bt = [(t, debut_bt, 1000.0) for t in hist_bt]
+            st.caption("Chaque ligne démarre avec 1 000 € à la même date.")
+        cle_h = tuple((t, len(h), float(h["Close"].iloc[-1])) for t, h in sorted(hist_bt.items()))
+        cfg_bt = {k: cfg[k] for k in data.CONFIG_DEFAUT if k not in ("reference",)}
+        with st.spinner("Simulation jour par jour…"):
+            r_bt = bt_tester(tuple(lignes_bt), hist_bt, cle_h, cfg_bt)
+        if r_bt.empty:
+            st.info("Pas assez d'historique pour tester.")
+        else:
+            tot_c, tot_s = r_bt["Conserver : gain"].sum(), r_bt["Signaux : gain"].sum()
+            c = st.columns(3)
+            c[0].metric("En conservant", eur(tot_c, True))
+            c[1].metric("En suivant les signaux", eur(tot_s, True),
+                        f"{int(r_bt['Signaux : ordres'].sum())} ordres, {eur(r_bt['Signaux : frais'].sum())} de frais",
+                        delta_color="off")
+            c[2].metric("Écart", eur(tot_s - tot_c, True),
+                        "les signaux font mieux" if tot_s > tot_c else "conserver fait mieux",
+                        delta_color="normal" if tot_s > tot_c else "inverse")
+            noms = {t: (an.journal.positions[t].nom or t) for t in r_bt["Ticker"]}
+            vue = r_bt.drop(columns="_journal").assign(Ligne=r_bt["Ticker"].map(noms))
+            vue = vue[["Ligne", "Début", "Jours", "Conserver : gain", "Conserver : TRI", "Signaux : gain",
+                       "Signaux : TRI", "Signaux : ordres", "Signaux : frais", "Écart"]]
+            st.dataframe(fmt_table(vue, euros=["Conserver : gain", "Signaux : gain", "Signaux : frais", "Écart"],
+                                   autres={"Début": lambda d: f"{d:%d/%m/%Y}",
+                                           "Conserver : TRI": pct_tri, "Signaux : TRI": pct_tri})
+                         .map(couleur_signe, subset=["Conserver : gain", "Signaux : gain", "Écart"]),
+                         hide_index=True, width="stretch")
+            if (r_bt["Jours"] < 365).any():
+                st.caption("⚠️ Certaines lignes ont moins d'un an d'historique : le test « Sur plusieurs années » "
+                           "est plus parlant.")
+            with st.expander("Ordres simulés, ligne par ligne"):
+                for _, r in r_bt.iterrows():
+                    st.markdown(f"**{noms[r['Ticker']]}**")
+                    j = pd.DataFrame(r["_journal"])
+                    st.dataframe(fmt_table(j, euros=["Cours", "Frais"],
+                                           autres={"Date": lambda d: f"{d:%d/%m/%Y}", "Quantité": "{:g}"}),
+                                 hide_index=True, width="stretch")
+
+            st.markdown("**Et avec d'autres réglages de stop ?**")
+            cle_var = ("variantes", tuple(lignes_bt), cle_h, tuple(sorted(cfg_bt.items(), key=str)))
+            if st.button("Essayer 16 combinaisons de stop-loss et de stop suiveur"):
+                barre = st.progress(0.0, text="Simulation…")
+                st.session_state[cle_var] = backtest.variantes(
+                    lignes_bt, hist_bt, cfg_bt, lambda f: barre.progress(f, text=f"Simulation… {f:.0%}"))
+                barre.empty()
+            var = st.session_state.get(cle_var)
+            if var is not None and not var.empty:
+                st.dataframe(fmt_table(var.drop(columns="_actuel"),
+                                       euros=["Gain des signaux", "Gain en conservant", "Frais", "Écart"])
+                             .apply(lambda r: ["font-weight:700;background:rgba(31,119,180,0.08)"
+                                               if var.loc[r.name, "_actuel"] else "" for _ in r], axis=1)
+                             .map(couleur_signe, subset=["Gain des signaux", "Écart"]),
+                             hide_index=True, width="stretch")
+                st.caption("En gras : tes réglages actuels. Attention : le meilleur réglage sur le passé n'est pas "
+                           "forcément le meilleur à venir (surtout sur une période courte). Pour en changer : "
+                           "onglet Réglages → Signaux.")
 
 # ================================================================== Opérations
 with t_ops:

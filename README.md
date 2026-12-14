@@ -249,6 +249,27 @@ Chaque signal affiche les règles qui l'ont déclenché et, pour une vente, le g
 de frais. Les règles ignorent les fondamentaux, l'actualité et la fiscalité. Cours Yahoo Finance,
 en différé.
 
+## Analyse
+
+**Face à un ETF Monde** : la question « mes choix d'actions battent-ils l'ETF que je pourrais
+acheter à la place ? ». Chaque euro sorti pour un achat (frais compris) est placé le même jour
+dans l'ETF de référence (courtage estimé déduit), chaque euro récupéré par une vente en est
+retiré le même jour. Les deux côtés reçoivent et rendent le même argent aux mêmes dates. Le
+**TRI** (taux de rendement interne) est le rendement annualisé qui tient compte de ces dates ;
+sur moins d'un an il amplifie les écarts.
+
+**Tester les signaux sur le passé** : pour chaque ligne, deux stratégies partent du même achat :
+
+| Conserver | Suivre les signaux |
+|---|---|
+| acheter puis ne plus rien faire | VENDRE → tout vendre · ALLÉGER → vendre la moitié (une fois par position) · RENFORCER → racheter le montant initial (3 fois au plus, 20 séances d'écart) · après une vente totale, rachat quand cours > moyenne 50 j > moyenne 200 j |
+
+Chaque jour, seules les données connues ce jour-là sont utilisées (vérifié par un test
+automatique). Frais selon ta formule et TTF déduits à chaque ordre. Mode « Depuis mes achats »
+(tes vraies dates et montants) ou « Sur plusieurs années » (1 000 € par ligne, 1 à 5 ans).
+Le bouton « Essayer 16 combinaisons » rejoue tout avec d'autres seuils de stop : utile pour voir
+si les stops aident, mais le meilleur réglage passé n'est pas une garantie (sur-ajustement).
+
 ## Rapport quotidien par mail
 
 Le conteneur `pea-rapport` envoie un mail chaque jour de bourse Euronext (hors 1er janvier,
@@ -285,6 +306,9 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 | `app/analyse.py` | positions valorisées, résumé, par ligne, par année, série quotidienne |
 | `app/signals.py` | indicateurs et règles de signal |
 | `app/rapport.py` | mail quotidien et planificateur |
+| `app/comparaison.py` | comparaison avec un ETF de référence, TRI |
+| `app/backtest.py` | test des signaux sur l'historique |
+| `app/importation.py` | import des exports de courtier |
 | `app/maj.py` | détection des versions GitHub, appel à Watchtower |
 | `app/app.py` | interface Streamlit |
 

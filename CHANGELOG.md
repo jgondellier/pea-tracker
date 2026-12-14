@@ -1,5 +1,18 @@
 # Nouveautés
 
+## 2.3.0
+
+Nouvel onglet **Analyse** :
+
+- **Face à un ETF Monde** : chaque euro investi (frais compris) est rejoué le même jour dans un ETF
+  de référence (Amundi PEA Monde par défaut, au choix iShares World PEA, MSCI World, S&P 500,
+  CAC 40), chaque euro récupéré par une vente en est retiré le même jour. Gain comparé, rendement
+  annualisé (TRI) tenant compte des dates, courbe du gain cumulé et écart ligne par ligne.
+- **Tester les signaux sur le passé** : les règles sont rejouées jour par jour, avec les seules
+  données connues ce jour-là, depuis tes achats ou sur 1 à 5 ans. Comparaison avec la simple
+  conservation, frais compris, détail des ordres simulés.
+- **Essai de 16 réglages** de stop-loss et de stop suiveur, tes réglages actuels mis en évidence.
+
 ## 2.2.1
 
 - Correction : l'import d'un export Fortuneo plantait (« UnicodeDecodeError ») avec l'ancien

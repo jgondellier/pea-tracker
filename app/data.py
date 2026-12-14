@@ -30,6 +30,9 @@ CONFIG_DEFAUT = {
     "frais_pct": 0.0,
     "ttf_tickers": [],          # valeurs françaises > 1 Md€ de capitalisation (pas les ETF)
     "montant_renfort": 1000,    # montant simulé pour un renfort
+    # analyse
+    "reference": "DCAM.PA",     # ETF de comparaison
+    "backtest_annees": 3,       # durée du test des signaux « sur N ans »
 }
 
 
