@@ -1,5 +1,15 @@
 # Nouveautés
 
+## 2.4.0
+
+Onglet **Analyse** :
+
+- **Avant de passer un ordre** : courtage, TTF, total en € et en %, hausse nécessaire pour être
+  rentable après revente, nombre de titres au dernier cours, et conseils : ordre gratuit Starter
+  (1er ordre du mois ≤ 500 €), montant à ne pas dépasser, mois suivant, poids de la TTF.
+- **Ta formule de courtage est-elle la bonne ?** : tes ordres passés recalculés avec Starter,
+  Progress et Trader Pro, comparés à ce que tu as réellement payé.
+
 ## 2.3.0
 
 Nouvel onglet **Analyse** :

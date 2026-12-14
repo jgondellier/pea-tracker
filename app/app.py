@@ -432,6 +432,63 @@ with t_analyse:
                            "forcément le meilleur à venir (surtout sur une période courte). Pour en changer : "
                            "onglet Réglages → Signaux.")
 
+# ---------------------------------------------------- 3. avant de passer un ordre
+with t_analyse:
+    st.subheader("Avant de passer un ordre")
+    st.caption(f"Coût estimé selon ta formule **{cfg['formule']}** (modifiable dans Réglages → Frais), "
+               "avec des pistes pour payer moins.")
+    connus_o = {t: (p.nom or t) for t, p in an.journal.positions.items()}
+    c = st.columns([1, 2, 1, 1])
+    sens_o = c[0].radio("Sens", ["ACHAT", "VENTE"], key="po_sens")
+    choix_o = c[1].selectbox("Valeur", list(connus_o) + ["Autre valeur"], key="po_tk",
+                             format_func=lambda t: f"{connus_o[t]} ({t})" if t in connus_o else t)
+    tk_o = c[1].text_input("Ticker", key="po_autre").strip().upper() if choix_o == "Autre valeur" else choix_o
+    montant_o = c[2].number_input("Montant (€)", 10.0, 1_000_000.0, 500.0, 50.0, key="po_m")
+    date_o = c[3].date_input("Date prévue", format="DD/MM/YYYY", key="po_d")
+    ttf_defaut = tk_o in cfg.get("ttf_tickers", []) or (
+        importation.ticker_connu(connus_o.get(tk_o, tk_o)) == tk_o and tk_o not in comparaison.REFERENCES
+        and tk_o not in ("WPEA.PA", "DCAM.PA", "PAEEM.PA", "PUST.PA", "PSP5.PA", "ESE.PA", "CW8.PA"))
+    soumis = st.checkbox("Action française de plus d'1 Md€ (soumise à la TTF)", value=bool(ttf_defaut),
+                         disabled=sens_o == "VENTE", key=f"po_ttf_{tk_o}")
+    montant_exec = montant_o
+    if tk_o in an.historiques:
+        cours_o = float(an.historiques[tk_o]["Close"].iloc[-1])
+        q_o = int(montant_o // cours_o)
+        if q_o >= 1:
+            montant_exec = q_o * cours_o
+            st.caption(f"Au dernier cours ({eur(cours_o)}) : {q_o} titre(s), soit {eur(montant_exec)}. "
+                       "Les frais sont calculés sur ce montant.")
+    po = frais.preparer_ordre(sens_o, montant_exec, tk_o, soumis, cfg, pd.Timestamp(date_o), ops)
+    c = st.columns(4)
+    c[0].metric("Courtage", eur(po["courtage"]))
+    c[1].metric("TTF", eur(po["ttf"]))
+    c[2].metric("Total des frais", eur(po["total"]), f"{po['pct']:.2f} % de l'ordre".replace(".", ","), delta_color="off")
+    if sens_o == "ACHAT":
+        c[3].metric("Hausse nécessaire", f"{po['hausse_necessaire']:.2f} %".replace(".", ","),
+                    help="Hausse du cours pour couvrir les frais d'achat et la revente future du même montant.")
+    for conseil in po["conseils"]:
+        st.write(conseil)
+
+    st.subheader("Ta formule de courtage est-elle la bonne ?")
+    cf = frais.comparer_formules(ops)
+    if cf.empty:
+        st.write("Pas encore d'ordre enregistré.")
+    else:
+        meilleure = cf.iloc[0]
+        actuelle = cf[cf["Formule"] == cfg["formule"]]
+        st.dataframe(cf.rename(columns={"Courtage": "Courtage estimé"})
+                     .style.format({"Courtage estimé": eur, "Payé réellement": eur})
+                     .apply(lambda r: ["font-weight:700" if r["Formule"] == cfg["formule"] else "" for _ in r], axis=1),
+                     hide_index=True, width="stretch")
+        if not actuelle.empty and meilleure["Formule"] != cfg["formule"]:
+            st.info(f"Sur tes {int(meilleure['Ordres'])} ordres, **{meilleure['Formule']}** aurait coûté "
+                    f"{eur(float(actuelle['Courtage'].iloc[0]) - float(meilleure['Courtage']))} de moins que "
+                    f"{cfg['formule']}. Vérifie aussi l'abonnement éventuel de la formule sur fortuneo.fr.")
+        else:
+            st.success(f"**{cfg['formule']}** est la formule la moins chère pour ta façon d'investir.")
+        st.caption("Courtage recalculé ordre par ordre avec chaque grille (ordres offerts promotionnels non "
+                   "comptés). La TTF est la même quelle que soit la formule.")
+
 # ================================================================== Opérations
 with t_ops:
     st.markdown("Saisis chaque opération telle qu'elle figure sur ton **avis d'opéré** Fortuneo "

@@ -83,3 +83,79 @@ def simuler_renfort(montant_cible: float, prix: float, quantite: float, cout_tot
     e = estimer("ACHAT", q, prix, ticker, cfg)
     nouveau_pru = (cout_total + q * prix + e["total"]) / (quantite + q)
     return {"quantite": q, **e, "nouveau_pru": nouveau_pru}
+
+
+# ------------------------------------------------------------------ avant de passer un ordre
+def _fr(x: float, decimales: int = 2) -> str:
+    return f"{x:,.{decimales}f}".replace(",", " ").replace(".", ",")
+
+def mois_suivant(date) -> pd.Timestamp:
+    d = pd.Timestamp(date)
+    return (d + pd.offsets.MonthBegin(1)).normalize()
+
+
+def preparer_ordre(sens: str, montant: float, ticker: str, soumis_ttf: bool, cfg: dict,
+                   date=None, ops: pd.DataFrame | None = None) -> dict:
+    """Coût d'un ordre d'environ `montant` €, coût aller-retour et conseils pour payer moins."""
+    date = pd.Timestamp(date or pd.Timestamp.today()).normalize()
+    premier = premier_ordre_du_mois(ops, date)
+    c = courtage(montant, cfg, premier)
+    t = round(montant * taux_ttf(date), 2) if (sens == "ACHAT" and soumis_ttf) else 0.0
+    vente = courtage(montant, cfg)      # revente future du même montant (hors ordre gratuit)
+    aller_retour = c + t + vente if sens == "ACHAT" else c
+    res = {"montant": montant, "courtage": c, "ttf": t, "total": c + t,
+           "pct": (c + t) / montant * 100 if montant else 0.0,
+           "vente_estimee": vente, "aller_retour": aller_retour,
+           "hausse_necessaire": aller_retour / montant * 100 if montant else 0.0,
+           "premier_du_mois": premier, "conseils": []}
+    k = res["conseils"]
+    f = cfg.get("formule", "Progress")
+
+    if f == "Starter":
+        if premier and montant <= 500:
+            k.append("✅ Ordre gratuit : c'est ton premier ordre du mois et il ne dépasse pas 500 €.")
+        elif premier and montant <= 600:
+            k.append(f"💡 En ramenant l'ordre à 500 €, il serait gratuit (1er ordre du mois) : "
+                     f"{_fr(c, 2)} € économisés.")
+        elif not premier and montant <= 500:
+            k.append(f"💡 Ton ordre gratuit du mois est déjà utilisé. Le même ordre passé à partir du "
+                     f"{mois_suivant(date):%d/%m} serait gratuit : {_fr(c, 2)} € économisés.")
+    elif f == "Progress" and montant < 980:
+        k.append(f"⚠️ En Progress, un ordre de {_fr(montant, 0)} € paie {_fr(c, 2)} € ({_fr(c / montant * 100, 2)} %). "
+                 "Les petits ordres reviennent cher : regrouper plusieurs achats réduit le pourcentage.")
+    elif f == "Trader Pro" and montant < 1900:
+        k.append(f"⚠️ En Trader Pro, {_fr(c, 2)} € pour {_fr(montant, 0)} € ({_fr(c / montant * 100, 2)} %) : "
+                 "cette formule est faite pour des ordres plus gros.")
+    if t:
+        k.append(f"ℹ️ La TTF ({_fr(t, 2)} €, 0,4 %) pèse {'plus' if t > c else 'moins'} que le courtage. Elle "
+                 "s'applique aux actions françaises de plus d'1 Md€, pas aux ETF ni aux sociétés étrangères.")
+    if sens == "ACHAT" and montant:
+        k.append(f"📈 Pour être rentable après la revente, le cours doit monter d'au moins "
+                 f"{_fr(res['hausse_necessaire'], 2)} % (frais d'achat + vente estimée).")
+    return res
+
+
+def comparer_formules(ops: pd.DataFrame, depuis=None) -> pd.DataFrame:
+    """Courtage qu'auraient coûté tes ordres passés avec chaque formule (TTF exclue : identique partout)."""
+    if ops is None or ops.empty:
+        return pd.DataFrame()
+    o = ops[ops["type"].isin(["ACHAT", "VENTE"])].copy()
+    o["date"] = pd.to_datetime(o["date"])
+    if depuis is not None:
+        o = o[o["date"] >= pd.Timestamp(depuis)]
+    if o.empty:
+        return pd.DataFrame()
+    o = o.sort_values("date", kind="stable")
+    o["montant"] = o["quantite"].astype(float) * o["prix"].astype(float)
+    rows = []
+    for f in ["Starter", "Progress", "Trader Pro"]:
+        total, mois_utilises = 0.0, set()
+        for _, r in o.iterrows():
+            m = (r["date"].year, r["date"].month)
+            total += courtage(r["montant"], {"formule": f}, m not in mois_utilises)
+            mois_utilises.add(m)
+        rows.append({"Formule": f, "Courtage": round(total, 2)})
+    out = pd.DataFrame(rows)
+    out["Ordres"] = len(o)
+    out["Payé réellement"] = round(float(o["courtage"].astype(float).sum()), 2)
+    return out.sort_values("Courtage").reset_index(drop=True)

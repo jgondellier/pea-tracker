@@ -270,6 +270,12 @@ automatique). Frais selon ta formule et TTF déduits à chaque ordre. Mode « De
 Le bouton « Essayer 16 combinaisons » rejoue tout avec d'autres seuils de stop : utile pour voir
 si les stops aident, mais le meilleur réglage passé n'est pas une garantie (sur-ajustement).
 
+**Avant de passer un ordre** : choisis la valeur, le montant et la date ; l'appli affiche le
+coût (courtage, TTF), la hausse de cours nécessaire pour couvrir l'achat et la revente, et des
+conseils (ordre gratuit du mois en Starter, montant à ramener sous 500 €, ordre à décaler au
+mois suivant). **Ta formule est-elle la bonne ?** recalcule tous tes ordres passés avec chaque
+formule Fortuneo.
+
 ## Rapport quotidien par mail
 
 Le conteneur `pea-rapport` envoie un mail chaque jour de bourse Euronext (hors 1er janvier,
