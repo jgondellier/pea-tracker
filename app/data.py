@@ -33,6 +33,9 @@ CONFIG_DEFAUT = {
     # analyse
     "reference": "DCAM.PA",     # ETF de comparaison
     "backtest_annees": 3,       # durée du test des signaux « sur N ans »
+    # suivi du PEA
+    "date_ouverture": None,     # date d'ouverture du plan (sinon : première opération)
+    "repartition": {},          # corrections ticker → {type, secteur, zone}
 }
 
 

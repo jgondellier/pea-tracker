@@ -1,5 +1,20 @@
 # Nouveautés
 
+## 2.5.0
+
+- **Notifications Home Assistant** : pendant la séance (9 h 15 – 17 h 45, toutes les 30 min),
+  une alerte sur le téléphone quand une ligne passe à VENDRE, ALLÉGER ou RENFORCER, via
+  `script.notifier` (niveau, cible, tag qui remplace l'alerte précédente) ou un service `notify`.
+  Bouton de test dans Réglages.
+- **Import automatique** : un export déposé dans `data/import` sur le NAS est importé dans les
+  5 minutes, sans doublons, puis rangé dans `import/traites` (ou `import/erreurs`), avec compte
+  rendu dans l'appli et sur le téléphone.
+- **Onglet PEA & répartition** :
+  - date d'ouverture, cap des 5 ans, versements face au plafond de 150 000 € ;
+  - « Et si je retirais ? » : part de gain, prélèvements sociaux (18,6 % depuis 2026), impôt
+    (12,8 % avant 5 ans), net perçu, avertissement de clôture avant 5 ans ;
+  - répartition par type, secteur et zone (Yahoo Finance, corrigeable), constats de concentration.
+
 ## 2.4.0
 
 Onglet **Analyse** :

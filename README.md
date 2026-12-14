@@ -276,6 +276,42 @@ conseils (ordre gratuit du mois en Starter, montant à ramener sous 500 €, ord
 mois suivant). **Ta formule est-elle la bonne ?** recalcule tous tes ordres passés avec chaque
 formule Fortuneo.
 
+## PEA & répartition
+
+- **Ton plan** : date d'ouverture (à saisir dans Réglages, sinon date de la 1re opération), cap
+  des 5 ans, versements face au plafond de 150 000 €. Sans opération VERSEMENT, les versements
+  sont estimés à partir des achats, ventes et dividendes.
+- **Et si je retirais ?** : avant 5 ans, un retrait clôture le plan et le gain est imposé à
+  31,4 % (12,8 % d'impôt + 18,6 % de prélèvements sociaux) ; après 5 ans, seuls les
+  prélèvements sociaux (18,6 % depuis le 1er janvier 2026) restent dus et le plan reste ouvert.
+  La part de gain d'un retrait est proportionnelle à son montant. Hors cas particuliers.
+- **Répartition** : par type (action / ETF), secteur et zone, d'après Yahoo Finance (corrigeable).
+
+## Notifications Home Assistant
+
+Dans `rapport.env` :
+
+```
+HA_URL=http://IP-DE-HOME-ASSISTANT:8123
+HA_TOKEN=<jeton d'accès longue durée : profil HA → Sécurité>
+HA_SERVICE=script.notifier          # ou notify.mobile_app_ton_telephone
+HA_CIBLE=parents                    # champ « cible » de script.notifier
+```
+
+Pendant la séance (jours de bourse, 9 h 15 – 17 h 45), les signaux sont recalculés toutes les
+30 minutes (`ALERTES_INTERVALLE_MIN`) ; une notification part quand une ligne passe à VENDRE
+(niveau *important*), ALLÉGER ou RENFORCER (niveau *info*). Chaque valeur a son tag : la
+nouvelle alerte remplace l'ancienne. Bouton de test dans *Réglages*.
+
+## Import automatique
+
+Dépose l'export Fortuneo dans `/docker/pea-tracker/data/import` (File Station ou Synology
+Drive). Le conteneur `pea-rapport` le lit dans les 5 minutes : nouvelles opérations ajoutées,
+doublons ignorés, fichier rangé dans `import/traites` (ou `import/erreurs` s'il est illisible),
+compte rendu dans *Opérations → Import automatique* et sur le téléphone. Les valeurs dont le
+ticker est inconnu sont laissées de côté : importe alors le fichier depuis l'appli pour les
+associer (la correspondance est ensuite mémorisée).
+
 ## Rapport quotidien par mail
 
 Le conteneur `pea-rapport` envoie un mail chaque jour de bourse Euronext (hors 1er janvier,
@@ -315,6 +351,9 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 | `app/comparaison.py` | comparaison avec un ETF de référence, TRI |
 | `app/backtest.py` | test des signaux sur l'historique |
 | `app/importation.py` | import des exports de courtier |
+| `app/notifications.py` | notifications Home Assistant |
+| `app/fiscalite.py` | 5 ans, plafond, estimation d'un retrait |
+| `app/repartition.py` | répartition et concentration |
 | `app/maj.py` | détection des versions GitHub, appel à Watchtower |
 | `app/app.py` | interface Streamlit |
 

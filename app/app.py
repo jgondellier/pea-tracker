@@ -12,6 +12,9 @@ import analyse
 import auth
 import backtest
 import comparaison
+import fiscalite
+import notifications
+import repartition
 import data
 import frais
 import importation
@@ -86,8 +89,9 @@ if st.session_state.get("maj_lancee") and time.time() - st.session_state["maj_la
             "Recharge la page dans une à deux minutes.")
 
 st.title("📈 Mon PEA")
-t_bord, t_detail, t_histo, t_analyse, t_ops, t_regl = st.tabs(
-    ["Tableau de bord", "Détail d'une ligne", "Historique & gains", "Analyse", "Opérations", "Réglages"])
+t_bord, t_detail, t_histo, t_analyse, t_pea, t_ops, t_regl = st.tabs(
+    ["Tableau de bord", "Détail d'une ligne", "Historique & gains", "Analyse", "PEA & répartition",
+     "Opérations", "Réglages"])
 
 # ================================================================== Tableau de bord
 with t_bord:
@@ -489,6 +493,97 @@ with t_analyse:
         st.caption("Courtage recalculé ordre par ordre avec chaque grille (ordres offerts promotionnels non "
                    "comptés). La TTF est la même quelle que soit la formule.")
 
+# ================================================================== PEA & répartition
+@st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
+def meta_yahoo(tickers_noms: tuple) -> dict:
+    cache = repartition.charger_cache()
+    complet = repartition.completer(dict(tickers_noms), cache, repartition.info_yahoo)
+    if complet != cache:
+        repartition.sauver_cache(complet)
+    return complet
+
+
+with t_pea:
+    if an.journal.etats == []:
+        st.info("Importe ou saisis tes opérations pour voir le suivi de ton PEA.")
+    else:
+        st.subheader("Ton plan")
+        ouv_cfg = cfg.get("date_ouverture")
+        ep = fiscalite.etat(an, ouv_cfg)
+        c = st.columns(4)
+        c[0].metric("Ouverture", f"{ep.ouverture:%d/%m/%Y}",
+                    "date de la 1re opération : à corriger dans Réglages" if not ouv_cfg else None, delta_color="off")
+        if ep.jours_restants:
+            auj = pd.Timestamp.today().normalize()
+            n_mois = (ep.cinq_ans.year - auj.year) * 12 + ep.cinq_ans.month - auj.month - (ep.cinq_ans.day < auj.day)
+            ans, mois = divmod(max(0, n_mois), 12)
+            c[1].metric("Cap des 5 ans", f"{ep.cinq_ans:%d/%m/%Y}", f"dans {ans} an(s) {mois} mois", delta_color="off")
+        else:
+            c[1].metric("Cap des 5 ans", "✅ atteint", f"depuis le {ep.cinq_ans:%d/%m/%Y}", delta_color="off")
+        c[2].metric("Versements" + (" (estimés)" if ep.versements_estimes else ""), eur(ep.versements),
+                    f"{ep.versements / fiscalite.PLAFOND * 100:.1f} % du plafond de 150 000 €".replace(".", ","),
+                    delta_color="off")
+        c[3].metric("Gain latent du plan", eur(ep.gain, True), f"valeur {eur(ep.valeur)}", delta_color="off")
+        st.progress(min(1.0, max(0.0, ep.versements / fiscalite.PLAFOND)),
+                    text=f"Encore {eur(max(0, fiscalite.PLAFOND - ep.versements))} de versements possibles")
+        if ep.versements_estimes:
+            st.caption("Versements estimés à partir de tes achats, ventes et dividendes (argent supposé "
+                       "entièrement réinvesti). Pour un chiffre exact, ajoute une opération VERSEMENT avec le total "
+                       "versé affiché par Fortuneo.")
+
+        st.subheader("Et si je retirais ?")
+        c = st.columns(2)
+        m_ret = c[0].number_input("Montant du retrait (€)", 0.0, max(1.0, float(ep.valeur)),
+                                  float(round(max(ep.valeur, 0), 0)), 100.0, key="ret_m")
+        d_ret = c[1].date_input("Date", format="DD/MM/YYYY", key="ret_d")
+        r_ret = fiscalite.retrait(ep, m_ret, pd.Timestamp(d_ret))
+        c = st.columns(4)
+        c[0].metric("Part de gain", eur(r_ret["part_gain"]))
+        c[1].metric("Prélèvements sociaux (18,6 %)", eur(r_ret["prelevements_sociaux"]))
+        c[2].metric("Impôt sur le revenu (12,8 %)", eur(r_ret["impot_revenu"]))
+        c[3].metric("Tu toucherais", eur(r_ret["net"]), f"{r_ret['taux_effectif']:.1f} % prélevés".replace(".", ","),
+                    delta_color="off")
+        if r_ret["cloture"]:
+            jours = (ep.cinq_ans - pd.Timestamp(d_ret)).days
+            st.warning(f"Avant les 5 ans, tout retrait **clôture le PEA** et le gain est imposé à 31,4 %. "
+                       f"En attendant le {ep.cinq_ans:%d/%m/%Y} ({jours} jours), tu économiserais "
+                       f"{eur(r_ret['impot_revenu'])} d'impôt et garderais ton plan ouvert.")
+        else:
+            st.success("Après 5 ans : pas d'impôt sur le revenu, seulement les prélèvements sociaux. "
+                       "Le plan reste ouvert et tu peux continuer à verser.")
+        st.caption("Estimation hors cas particuliers (PEA ouvert avant 2018, rente viagère, option pour le barème). "
+                   "Ce n'est pas un conseil fiscal.")
+
+        st.subheader("Répartition")
+        if res.empty:
+            st.write("Aucune ligne détenue.")
+        else:
+            noms_r = tuple(sorted((t, an.journal.positions[t].nom or t) for t in res["Ticker"]))
+            with st.spinner("Secteurs et pays…"):
+                meta = meta_yahoo(noms_r)
+            tab_r = repartition.tableau(res, meta, cfg.get("repartition", {}))
+            c = st.columns(3)
+            for col, axe in zip(c, ["Type", "Secteur", "Zone"]):
+                g = tab_r.groupby(axe)["Valeur"].sum().sort_values(ascending=False)
+                fig = go.Figure(go.Pie(labels=g.index, values=g.values, hole=0.5, textinfo="percent",
+                                       sort=False))
+                fig.update_layout(title=axe, height=300, margin=dict(t=40, b=0, l=0, r=0),
+                                  legend=dict(orientation="h", y=-0.1))
+                col.plotly_chart(fig, width="stretch")
+            for constat in repartition.concentration(tab_r):
+                st.write(constat)
+            with st.expander("Corriger le type, le secteur ou la zone d'une ligne"):
+                edit_r = st.data_editor(tab_r[["Ligne", "Ticker", "Type", "Secteur", "Zone"]], hide_index=True,
+                                        disabled=["Ligne", "Ticker"], width="stretch", key="edit_rep",
+                                        column_config={"Type": st.column_config.SelectboxColumn(options=["Action", "ETF"])})
+                if st.button("Enregistrer les corrections"):
+                    corr = {r["Ticker"]: {"type": r["Type"], "secteur": r["Secteur"], "zone": r["Zone"]}
+                            for _, r in edit_r.iterrows()}
+                    data.sauver_config(cfg | {"repartition": corr})
+                    st.rerun()
+            st.caption("Les ETF sont comptés comme un bloc (zone d'après leur nom) : leur contenu détaillé "
+                       "n'est pas décomposé.")
+
 # ================================================================== Opérations
 with t_ops:
     st.markdown("Saisis chaque opération telle qu'elle figure sur ton **avis d'opéré** Fortuneo "
@@ -567,6 +662,21 @@ with t_ops:
                 st.session_state.pop("import_hist", None)
                 st.success(f"{n_ok} opérations importées.")
                 st.rerun()
+
+    with st.expander("📂 Import automatique depuis le NAS"):
+        st.write("Dépose ton export Fortuneo dans le dossier **`/docker/pea-tracker/data/import`** du Synology "
+                 "(File Station, ou Synology Drive). Il est importé dans les 5 minutes, sans doublons, puis rangé "
+                 "dans `import/traites`. Les valeurs inconnues sont laissées de côté : importe alors le fichier "
+                 "ici pour leur associer un ticker.")
+        journal_imp = rapport._lire(rapport.JOURNAL_IMPORT, [])
+        if journal_imp:
+            st.dataframe(pd.DataFrame([{"Date": pd.to_datetime(r["date"], format="%Y%m%d-%H%M%S"),
+                                        "Fichier": r["fichier"], "Résultat": importation.resume_import(r)}
+                                       for r in journal_imp[:10]]),
+                         hide_index=True, width="stretch",
+                         column_config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})
+        else:
+            st.caption("Aucun import automatique pour l'instant.")
 
     st.subheader("Ajouter une opération")
     connus = journal.normaliser(ops).drop_duplicates("ticker", keep="last")
@@ -690,6 +800,28 @@ with t_regl:
             data.sauver_config(n)
             st.cache_data.clear()
             st.rerun()
+
+    st.subheader("Ton PEA")
+    with st.form("pea"):
+        d_ouv = st.date_input("Date d'ouverture du PEA (sur ton espace Fortuneo)", format="DD/MM/YYYY",
+                              value=pd.Timestamp(cfg["date_ouverture"]).date() if cfg.get("date_ouverture") else None)
+        if st.form_submit_button("Enregistrer"):
+            data.sauver_config(cfg | {"date_ouverture": d_ouv.isoformat() if d_ouv else None})
+            st.rerun()
+
+    st.subheader("Notifications Home Assistant")
+    if notifications.configure():
+        st.write(f"Alertes envoyées via **{os.environ.get('HA_SERVICE', 'script.notifier')}** quand un signal "
+                 f"change pendant la séance (vérification toutes les {rapport.INTERVALLE_ALERTES_MIN} min), "
+                 "et compte rendu des imports automatiques.")
+        if st.button("🔔 Envoyer une notification de test"):
+            try:
+                notifications.envoyer("PEA · test", "Les notifications du PEA fonctionnent.", "info", "pea-test")
+                st.success("Envoyée : vérifie ton téléphone.")
+            except Exception as e:
+                st.error(f"Échec : {e}")
+    else:
+        st.info("Non configuré : ajoute HA_URL et HA_TOKEN dans `rapport.env` (voir le README).")
 
     st.subheader("Rapport quotidien par mail")
     smtp = rapport.config_smtp()

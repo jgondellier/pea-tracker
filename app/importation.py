@@ -390,3 +390,65 @@ def tickers_avec_ttf(ops: pd.DataFrame) -> set[str]:
     """Valeurs pour lesquelles l'export montre une TTF : à cocher dans les réglages."""
     a = ops[(ops["type"] == "ACHAT") & (ops["ttf"] > 0) & (ops["ticker"].fillna("") != "")]
     return set(a["ticker"])
+
+
+# ------------------------------------------------------------------ import automatique depuis un dossier
+EXTENSIONS = (".csv", ".txt", ".xlsx", ".xls")
+
+
+def importer_fichier(contenu: bytes, nom: str, ops: pd.DataFrame, cfg: dict) -> tuple[pd.DataFrame, dict]:
+    """Importe un fichier sans intervention : colonnes devinées, tickers connus ou mémorisés.
+    Retourne (opérations à ajouter, compte rendu)."""
+    brut = lire(contenu, nom)
+    prep = preparer(brut, deviner_colonnes(list(brut.columns)), dict(cfg.get("isin_tickers", {})), ops)
+    compte = prep["statut"].value_counts().to_dict()
+    a_completer = prep[prep["statut"] == "À compléter"]
+    return a_importer(prep), {
+        "fichier": nom, "importees": int(compte.get("OK", 0)), "doublons": int(compte.get("Doublon", 0)),
+        "ignorees": int(compte.get("Ignorée", 0)), "a_completer": int(compte.get("À compléter", 0)),
+        "valeurs_inconnues": sorted(set(a_completer["nom"].fillna("")) - {""}),
+        "ttf": sorted(tickers_avec_ttf(prep)),
+    }
+
+
+def importer_dossier(dossier, charger_ops, sauver_ops, charger_cfg, sauver_cfg, maintenant=None) -> list[dict]:
+    """Importe chaque fichier déposé dans `dossier`, puis le range dans traites/ (ou erreurs/).
+
+    Les fonctions de chargement/sauvegarde sont passées en paramètre pour relire l'état le plus
+    récent juste avant d'écrire (l'appli peut modifier les opérations en parallèle).
+    """
+    from pathlib import Path
+
+    dossier = Path(dossier)
+    if not dossier.is_dir():
+        return []
+    rapports = []
+    horodatage = (maintenant or pd.Timestamp.now()).strftime("%Y%m%d-%H%M%S")
+    for f in sorted(p for p in dossier.iterdir() if p.is_file() and p.suffix.lower() in EXTENSIONS
+                    and not p.name.startswith((".", "~$"))):
+        try:
+            ops, cfg = charger_ops(), charger_cfg()
+            nouvelles, rapport = importer_fichier(f.read_bytes(), f.name, ops, cfg)
+            if len(nouvelles):
+                sauver_ops(pd.concat([ops, nouvelles], ignore_index=True))
+            if rapport["ttf"]:
+                sauver_cfg(cfg | {"ttf_tickers": sorted(set(cfg.get("ttf_tickers", [])) | set(rapport["ttf"]))})
+            cible = dossier / "traites"
+        except Exception as e:  # fichier illisible : on le met de côté
+            rapport = {"fichier": f.name, "erreur": f"{type(e).__name__} : {e}"}
+            cible = dossier / "erreurs"
+        cible.mkdir(exist_ok=True)
+        f.rename(cible / f"{horodatage}_{f.name}")
+        rapport["date"] = horodatage
+        rapports.append(rapport)
+    return rapports
+
+
+def resume_import(r: dict) -> str:
+    if "erreur" in r:
+        return f"{r['fichier']} : illisible ({r['erreur']}). Fichier rangé dans import/erreurs."
+    txt = f"{r['importees']} opération(s) ajoutée(s), {r['doublons']} déjà présente(s)"
+    if r["a_completer"]:
+        txt += (f", {r['a_completer']} à compléter (ticker inconnu : {', '.join(r['valeurs_inconnues'][:3])}) : "
+                "importe ce fichier depuis l'appli pour les associer")
+    return txt + "."

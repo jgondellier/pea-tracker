@@ -182,27 +182,124 @@ def executer(histo=None) -> str:
     return f"Rapport envoyé à {c['MAIL_TO']}."
 
 
-def planificateur() -> None:
+# ------------------------------------------------------------------ tâches de fond
+ETAT_ALERTES = data.DATA_DIR / "alertes.json"
+ETAT_PLANIF = data.DATA_DIR / "planificateur.json"
+DOSSIER_IMPORT = data.DATA_DIR / "import"
+JOURNAL_IMPORT = data.DATA_DIR / "import" / "journal.json"
+SEANCE = ((9, 15), (17, 45))          # surveillance des signaux pendant la séance Euronext (+ marge)
+INTERVALLE_ALERTES_MIN = int(os.environ.get("ALERTES_INTERVALLE_MIN", "30"))
+
+
+def _lire(f, defaut):
+    try:
+        return json.loads(f.read_text())
+    except Exception:
+        return defaut
+
+
+def _ecrire(f, valeur) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(valeur, ensure_ascii=False, indent=1, default=str))
+
+
+def verifier_alertes(histo=None, envoyer_notif=None) -> list[dict]:
+    """Compare les signaux du moment aux derniers notifiés ; envoie une notification par changement."""
+    import notifications
+
+    envoyer_notif = envoyer_notif or notifications.envoyer
+    ops = data.charger_operations()
+    if ops.empty:
+        return []
+    an = analyse.analyser(ops, data.charger_config(), histo)
+    if an.positions.empty:
+        return []
+    precedents = _lire(ETAT_ALERTES, None)
+    actuels = dict(zip(an.positions["Ticker"], an.positions["Signal"]))
+    if precedents is None:          # premier passage : on mémorise sans alerter
+        _ecrire(ETAT_ALERTES, actuels)
+        return []
+    alertes = notifications.alertes_signaux(an.positions, precedents)
+    for a in alertes:
+        envoyer_notif(a["titre"], a["message"], a["niveau"], a["tag"])
+    _ecrire(ETAT_ALERTES, actuels)
+    return alertes
+
+
+def importer_depot(envoyer_notif=None) -> list[dict]:
+    """Importe les fichiers déposés dans data/import et prévient (Home Assistant) du résultat."""
+    import importation
+    import notifications
+
+    rapports = importation.importer_dossier(DOSSIER_IMPORT, data.charger_operations, data.sauver_operations,
+                                            data.charger_config, data.sauver_config)
+    if rapports:
+        _ecrire(JOURNAL_IMPORT, (rapports + _lire(JOURNAL_IMPORT, []))[:50])
+        envoyer_notif = envoyer_notif or (notifications.envoyer if notifications.configure() else None)
+        for r in rapports:
+            print(f"Import {r['fichier']} : {importation.resume_import(r)}", flush=True)
+            if envoyer_notif:
+                envoyer_notif("PEA · import", importation.resume_import(r),
+                              "important" if "erreur" in r else "info", "pea-import")
+    return rapports
+
+
+def tick(maintenant: datetime, etat: dict, histo=None) -> dict:
+    """Un passage du planificateur. `etat` garde les dernières exécutions (persisté entre redémarrages)."""
+    import notifications
+
+    etat = dict(etat)
+    jour = maintenant.date().isoformat()
+    bourse = jour_de_bourse(maintenant.date())
+
+    # 1. dossier d'import (tous les jours)
+    try:
+        importer_depot()
+    except Exception as e:
+        print(f"Import automatique : {e}", flush=True)
+
+    # 2. alertes pendant la séance
+    if bourse and notifications.configure():
+        debut, fin = (maintenant.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in SEANCE)
+        dernier = etat.get("alertes")
+        echu = dernier is None or (maintenant - datetime.fromisoformat(dernier)).total_seconds() >= INTERVALLE_ALERTES_MIN * 60
+        if debut <= maintenant <= fin and echu:
+            try:
+                for a in verifier_alertes(histo):
+                    print(f"Alerte envoyée : {a['titre']}", flush=True)
+                etat["alertes"] = maintenant.isoformat()
+            except Exception as e:
+                print(f"Alertes : {e}", flush=True)
+
+    # 3. rapport mail, une fois par jour de bourse
     h, m = map(int, os.environ.get("RAPPORT_HEURE", "18:00").split(":"))
-    print(f"Planificateur démarré : envoi à {h:02d}:{m:02d} (Paris) les jours de bourse.", flush=True)
-    while True:
-        now = datetime.now(PARIS)
-        cible = now.replace(hour=h, minute=m, second=0, microsecond=0)
-        if cible <= now:
-            cible += timedelta(days=1)
-        while not jour_de_bourse(cible.date()):
-            cible += timedelta(days=1)
-        print(f"Prochain rapport : {cible:%a %d/%m %H:%M}", flush=True)
-        time.sleep(max(0, (cible - datetime.now(PARIS)).total_seconds()))
+    heure = maintenant.replace(hour=h, minute=m, second=0, microsecond=0)
+    if bourse and maintenant >= heure and etat.get("rapport") != jour:
         try:
-            print(executer(), flush=True)
+            print(executer(histo), flush=True)
+            etat["rapport"] = jour
         except Exception as e:
-            print(f"Échec de l'envoi : {e}", flush=True)
-            time.sleep(60)
+            print(f"Échec du rapport : {e}", flush=True)
+    return etat
+
+
+def planificateur(pas_s: int = 300) -> None:
+    import notifications
+
+    DOSSIER_IMPORT.mkdir(parents=True, exist_ok=True)
+    print(f"Planificateur démarré. Rapport mail à {os.environ.get('RAPPORT_HEURE', '18:00')} les jours de bourse ; "
+          f"alertes Home Assistant {'actives' if notifications.configure() else 'non configurées'} ; "
+          f"import automatique depuis {DOSSIER_IMPORT}.", flush=True)
+    while True:
+        etat = tick(datetime.now(PARIS), _lire(ETAT_PLANIF, {}))
+        _ecrire(ETAT_PLANIF, etat)
+        time.sleep(pas_s)
 
 
 if __name__ == "__main__":
     if "--maintenant" in sys.argv:
         print(executer())
+    elif "--alertes" in sys.argv:
+        print(verifier_alertes())
     else:
         planificateur()
