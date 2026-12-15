@@ -793,6 +793,11 @@ with t_regl:
         n["renfort_pct"] = st.slider("Renfort : envisager à partir de −X % sous le PRU", 3, 30, int(cfg["renfort_pct"]))
         n["rsi_haut"] = st.slider("RSI sur-achat", 60, 90, int(cfg["rsi_haut"]))
         n["rsi_bas"] = st.slider("RSI survente", 10, 40, int(cfg["rsi_bas"]))
+        n["ecart_moyenne_pct"] = st.slider(
+            "Cours moyen 3/6/12 mois : acheter à −X % sous la moyenne, vendre à +X % au-dessus", 1, 30,
+            int(cfg["ecart_moyenne_pct"]),
+            help="Chaque période (3, 6 et 12 mois) où le cours s'écarte d'au moins X % de sa moyenne "
+                 "ajoute un point vers RENFORCER (sous la moyenne) ou vers ALLÉGER (au-dessus).")
         n["historique"] = st.selectbox("Historique minimal chargé", ["1y", "2y", "5y"],
                                        index=["1y", "2y", "5y"].index(cfg["historique"]))
         if st.form_submit_button("Enregistrer"):

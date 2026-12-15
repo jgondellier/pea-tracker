@@ -23,6 +23,7 @@ CONFIG_DEFAUT = {
     "renfort_pct": 8,           # envisager un renfort à partir de −X % sous le PRU
     "rsi_haut": 70,
     "rsi_bas": 30,
+    "ecart_moyenne_pct": 5,     # cours à ±X % de sa moyenne 3/6/12 mois → pousse à acheter / vendre
     "historique": "2y",
     # frais
     "formule": "Progress",      # Starter, Progress, Trader Pro, Personnalisée

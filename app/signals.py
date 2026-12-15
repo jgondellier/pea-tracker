@@ -26,6 +26,11 @@ def rsi(close: pd.Series, period: int = 14) -> pd.Series:
     return (100 - 100 / (1 + rs)).fillna(100)
 
 
+# Colonne → durée (jours calendaires) des cours moyens utilisés par la règle « cours vs moyenne »
+MOYENNES_LONGUES = {"MOY_3M": 91, "MOY_6M": 182, "MOY_12M": 365}
+LIBELLES_MOYENNES = {"MOY_3M": "3 mois", "MOY_6M": "6 mois", "MOY_12M": "12 mois"}
+
+
 def indicateurs(hist: pd.DataFrame) -> pd.DataFrame:
     """Ajoute SMA50, SMA200, RSI14 et bandes de Bollinger (20, 2σ) à un historique (colonne Close)."""
     df = hist.copy()
@@ -37,6 +42,15 @@ def indicateurs(hist: pd.DataFrame) -> pd.DataFrame:
     std = c.rolling(20).std()
     df["BB_haut"] = mid + 2 * std
     df["BB_bas"] = mid - 2 * std
+    # Cours moyens sur 3, 6 et 12 mois glissants (NaN tant que l'historique ne couvre pas la période)
+    if isinstance(df.index, pd.DatetimeIndex) and len(df):
+        couvert = df.index - df.index[0]
+        for nom, jours in MOYENNES_LONGUES.items():
+            m = c.rolling(f"{jours}D").mean()
+            df[nom] = m.where(couvert >= pd.Timedelta(days=jours - 7))
+    else:
+        for nom in MOYENNES_LONGUES:
+            df[nom] = np.nan
     return df
 
 
@@ -132,7 +146,25 @@ def evaluer(df: pd.DataFrame, pru: float, date_achat: pd.Timestamp | None, cfg: 
                 score -= 2
                 raisons.append("Croisement de la mort récent (SMA50 passe sous SMA200)")
 
-    # 7) Renforcement : sous le PRU mais tendance de fond intacte → moyenne à la baisse
+    # 7) Cours face à sa moyenne 3, 6 et 12 mois : sous la moyenne → acheter, au-dessus → vendre
+    ecart_min = cfg.get("ecart_moyenne_pct", 5)
+    for col, lib in LIBELLES_MOYENNES.items():
+        m = last.get(col, np.nan)
+        if m is None or np.isnan(m) or m <= 0:
+            continue
+        ecart = (prix / m - 1) * 100
+        if ecart <= -ecart_min:
+            if tendance_ok:
+                score += 1
+                raisons.append(f"{ecart:.1f} % sous le cours moyen {lib} ({m:.2f} €) : plutôt acheter")
+            else:   # même filtre que le renfort : pas d'achat quand la tendance de fond est cassée
+                raisons.append(f"{ecart:.1f} % sous le cours moyen {lib} ({m:.2f} €), "
+                               "mais tendance baissière : achat non conseillé")
+        elif ecart >= ecart_min:
+            score -= 1
+            raisons.append(f"+{ecart:.1f} % au-dessus du cours moyen {lib} ({m:.2f} €) : plutôt vendre")
+
+    # 8) Renforcement : sous le PRU mais tendance de fond intacte → moyenne à la baisse
     if -cfg["stop_loss_pct"] < perf <= -cfg["renfort_pct"] and tendance_ok:
         score += 2
         raisons.append(
