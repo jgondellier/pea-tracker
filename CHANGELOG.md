@@ -1,5 +1,12 @@
 # Nouveautés
 
+## À venir
+
+- **Signaux : cours moyen 3, 6 et 12 mois.** Pour chaque période, un cours au moins 5 % sous sa
+  moyenne pousse vers RENFORCER (si la tendance 200 jours est intacte), un cours au moins 5 %
+  au-dessus pousse vers ALLÉGER. Seuil réglable dans Réglages → Signaux ; pris en compte aussi
+  par le test des signaux sur N ans.
+
 ## 2.5.1 — sécurité
 
 ⚠️ Change la configuration : suis « Migrer depuis la 2.5.0 » dans le README.
