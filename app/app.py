@@ -23,8 +23,19 @@ import rapport
 import signals
 
 st.set_page_config(page_title="PEA Tracker", page_icon="📈", layout="wide")
+# En-tête plus compact : moins de marge au-dessus du contenu et autour du titre
+st.markdown("""<style>
+[data-testid="stMainBlockContainer"], .block-container { padding-top: 1.5rem; }
+h1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+/* la barre d'en-tête Streamlit ne masque plus le haut de la page (son menu reste cliquable) */
+[data-testid="stHeader"] { background: transparent; pointer-events: none; }
+[data-testid="stHeader"] * { pointer-events: auto; }
+</style>""", unsafe_allow_html=True)
 auth.exiger(st)          # rien ne s'affiche tant que l'utilisateur n'est pas authentifié
-auth.bouton_deconnexion(st)
+# Titre et connexion sur la même ligne, pour un en-tête compact
+c_titre, c_info, c_bouton = st.columns([6, 3, 1.5], vertical_alignment="center")
+c_titre.title("📈 Mon PEA")
+auth.bouton_deconnexion(st, c_info, c_bouton)
 
 COULEURS = {"VENDRE": "#d62728", "ALLÉGER": "#ff7f0e", "CONSERVER": "#7f7f7f", "RENFORCER": "#2ca02c"}
 VERT, ROUGE = "#2ca02c", "#d62728"
@@ -87,7 +98,6 @@ if st.session_state.get("maj_lancee") and time.time() - st.session_state["maj_la
     st.info("⏳ Mise à jour en cours : téléchargement de la nouvelle version puis redémarrage. "
             "Recharge la page dans une à deux minutes.")
 
-st.title("📈 Mon PEA")
 t_bord, t_detail, t_histo, t_analyse, t_pea, t_ops, t_regl = st.tabs(
     ["Tableau de bord", "Détail d'une ligne", "Historique & gains", "Analyse", "PEA & répartition",
      "Opérations", "Réglages"])
@@ -153,11 +163,14 @@ with t_detail:
         choix = st.selectbox("Ligne", res["Ticker"], format_func=lambda t: res.set_index("Ticker").loc[t, "Ligne"])
         h = an.historiques[choix]
         r = res.set_index("Ticker").loc[choix]
-        c = st.columns(4)
+        c = st.columns(len(signals.MOYENNES_AFFICHEES) + 1)
         c[0].metric("Cours", eur(r["Cours"]), f"{r['Perf nette %']:+.1f} % net")
-        for col, k in zip(c[1:], signals.PERIODES_MOYENNE):
+        for col, k in zip(c[1:], signals.MOYENNES_AFFICHEES):
             m = r[f"Moy. {k}"]
-            col.metric(f"Moyenne {k}", eur(m), f"cours {(r['Cours'] / m - 1) * 100:+.1f} %")
+            if pd.isna(m):
+                col.metric(f"Moyenne {k}", "n/d", help="Historique trop court pour cette période.")
+            else:
+                col.metric(f"Moyenne {k}", eur(m), f"cours {(r['Cours'] / m - 1) * 100:+.1f} %")
         c = st.columns(4)
         c[0].metric("PRU frais inclus", eur(r["PRU"]), f"{eur(r['PRU hors frais'])} hors frais", delta_color="off")
         c[1].metric("Frais d'achat dans le PRU", eur(r["Frais d'achat"]))
@@ -173,8 +186,10 @@ with t_detail:
         fig.add_trace(go.Scatter(x=vue.index, y=vue["Close"], name="Cours", line=dict(width=2)))
         fig.add_trace(go.Scatter(x=vue.index, y=vue["SMA50"], name="Moy. 50 j", line=dict(dash="dot")))
         fig.add_trace(go.Scatter(x=vue.index, y=vue["SMA200"], name="Moy. 200 j", line=dict(dash="dash")))
-        for k, jours in signals.PERIODES_MOYENNE.items():
-            fig.add_trace(go.Scatter(x=[h.index[-1] - pd.Timedelta(days=jours), h.index[-1]],
+        for k, jours in signals.MOYENNES_AFFICHEES.items():
+            if pd.isna(r[f"Moy. {k}"]):
+                continue
+            fig.add_trace(go.Scatter(x=[max(h.index[-1] - pd.Timedelta(days=jours), vue.index[0]), h.index[-1]],
                                      y=[r[f"Moy. {k}"]] * 2, mode="lines", name=f"Moy. {k}", line=dict(width=3)))
         fig.add_hline(y=r["PRU"], line_color="black", annotation_text=f"PRU {r['PRU']:.2f}")
         fig.add_hline(y=r["PRU"] * (1 - cfg["stop_loss_pct"] / 100), line_color=ROUGE, line_dash="dot",

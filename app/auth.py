@@ -209,8 +209,9 @@ def exiger(st) -> None:
         _mot_de_passe(st)
 
 
-def bouton_deconnexion(st) -> None:
-    """Affiche l'utilisateur connecté et le bouton de déconnexion en haut à droite de la page."""
+def bouton_deconnexion(st, info=None, bouton=None) -> None:
+    """Affiche l'utilisateur connecté et le bouton de déconnexion en haut à droite de la page.
+    `info` et `bouton` : colonnes où les placer (sinon une ligne dédiée est créée)."""
     m = mode()
     if m == "google" and st.user.get("is_logged_in", False):
         libelle = f"Connecté : {st.user.get('email', '')}"
@@ -218,7 +219,8 @@ def bouton_deconnexion(st) -> None:
         libelle = "Connecté"
     else:
         return
-    _, info, bouton = st.columns([6, 3, 1], vertical_alignment="center")
+    if info is None or bouton is None:
+        _, info, bouton = st.columns([6, 3, 1.5], vertical_alignment="center")
     info.markdown(f"<div style='text-align:right;font-size:0.85rem;opacity:0.7'>{html.escape(libelle)}</div>",
                   unsafe_allow_html=True)
     if bouton.button("Se déconnecter", key="deconnexion_haut", width="stretch"):

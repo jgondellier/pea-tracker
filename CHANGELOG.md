@@ -1,5 +1,12 @@
 # Nouveautés
 
+## À venir
+
+- **Détail d'une ligne** : cours moyens 6 et 12 mois affichés à côté des moyennes 1 semaine,
+  1 mois et 3 mois (mêmes valeurs que la règle des signaux), et tracés sur le graphique.
+- **En-tête plus compact** : moins de marge en haut de page, titre et bouton de déconnexion sur
+  la même ligne.
+
 ## 2.6.1 — interface
 
 - **Connexion en haut à droite** : le compte connecté et le bouton « Se déconnecter » sont

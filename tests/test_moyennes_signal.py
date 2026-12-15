@@ -45,3 +45,14 @@ def test_ecart_sous_le_seuil_ignore():
     h = _hist(np.r_[np.full(400, 100.0), np.full(3, 102.0)])
     s = signals.evaluer(h, pru=100, date_achat=None, cfg=CFG)
     assert not any("cours moyen" in r for r in s.raisons)
+
+
+def test_detail_affiche_moyennes_6_et_12_mois():
+    import analyse
+    import fixtures
+    an = analyse.analyser(fixtures.operations_demo(), CFG, fixtures.faux_historique)
+    r = an.positions.iloc[0]
+    for k in signals.MOYENNES_AFFICHEES:
+        assert f"Moy. {k}" in r.index
+    h = an.historiques[r["Ticker"]]
+    assert r["Moy. 12 mois"] == h["MOY_12M"].iloc[-1]
