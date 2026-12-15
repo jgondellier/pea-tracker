@@ -23,6 +23,7 @@ Sans AUTH_MODE : aucune authentification (usage en réseau local uniquement).
 """
 from __future__ import annotations
 
+import html
 import hmac
 import os
 import threading
@@ -209,13 +210,21 @@ def exiger(st) -> None:
 
 
 def bouton_deconnexion(st) -> None:
+    """Affiche l'utilisateur connecté et le bouton de déconnexion en haut à droite de la page."""
     m = mode()
     if m == "google" and st.user.get("is_logged_in", False):
-        st.sidebar.caption(f"Connecté : {st.user.get('email', '')}")
-        if st.sidebar.button("Se déconnecter"):
-            st.logout()
+        libelle = f"Connecté : {st.user.get('email', '')}"
     elif m == "motdepasse" and st.session_state.get("_auth_ok"):
-        if st.sidebar.button("Se déconnecter"):
+        libelle = "Connecté"
+    else:
+        return
+    _, info, bouton = st.columns([6, 3, 1], vertical_alignment="center")
+    info.markdown(f"<div style='text-align:right;font-size:0.85rem;opacity:0.7'>{html.escape(libelle)}</div>",
+                  unsafe_allow_html=True)
+    if bouton.button("Se déconnecter", key="deconnexion_haut", width="stretch"):
+        if m == "google":
+            st.logout()
+        else:
             st.session_state.clear()
             st.rerun()
 
