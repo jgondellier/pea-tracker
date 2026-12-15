@@ -253,6 +253,7 @@ Les prélèvements sociaux dus au retrait du PEA ne sont pas calculés.
 | Bollinger 20 j | hors bandes | idem |
 | Moyenne 200 j | cours au-dessus / en dessous | filtre de tendance |
 | Croisement SMA50/SMA200 | 5 dernières séances | doré (+) / de la mort (−) |
+| Cours moyen 3, 6 et 12 mois | écart d'au moins 5 % | sous la moyenne : pousse vers RENFORCER (+1 par période, seulement si la tendance 200 j est intacte) · au-dessus : pousse vers ALLÉGER (−1 par période) |
 | Renfort | −8 % sous le PRU et tendance intacte | pousse vers RENFORCER, avec simulation du nouveau PRU frais inclus |
 
 Chaque signal affiche les règles qui l'ont déclenché et, pour une vente, le gain ou la perte nette
