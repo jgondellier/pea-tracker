@@ -1,5 +1,10 @@
 # Nouveautés
 
+## 2.6.1 — interface
+
+- **Connexion en haut à droite** : le compte connecté et le bouton « Se déconnecter » sont
+  désormais en haut à droite de la page, et non plus dans la barre latérale.
+
 ## 2.6.0 — signaux : cours moyen 3, 6 et 12 mois
 
 - **Signaux : cours moyen 3, 6 et 12 mois.** Pour chaque période, un cours au moins 5 % sous sa
