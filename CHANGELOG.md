@@ -1,6 +1,6 @@
 # Nouveautés
 
-## À venir
+## 2.6.0 — signaux : cours moyen 3, 6 et 12 mois
 
 - **Signaux : cours moyen 3, 6 et 12 mois.** Pour chaque période, un cours au moins 5 % sous sa
   moyenne pousse vers RENFORCER (si la tendance 200 jours est intacte), un cours au moins 5 %
