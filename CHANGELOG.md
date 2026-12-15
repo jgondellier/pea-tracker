@@ -1,6 +1,6 @@
 # Nouveautés
 
-## À venir
+## 2.6.2 — détail : moyennes 6 et 12 mois, en-tête compact
 
 - **Détail d'une ligne** : cours moyens 6 et 12 mois affichés à côté des moyennes 1 semaine,
   1 mois et 3 mois (mêmes valeurs que la règle des signaux), et tracés sur le graphique.
