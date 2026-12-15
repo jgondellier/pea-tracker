@@ -55,6 +55,8 @@ def indicateurs(hist: pd.DataFrame) -> pd.DataFrame:
 
 
 PERIODES_MOYENNE = {"1 sem.": 7, "1 mois": 30, "3 mois": 91}
+# Moyennes affichées dans le détail : les courtes ci-dessus + celles de la règle 6 et 12 mois
+MOYENNES_AFFICHEES = PERIODES_MOYENNE | {"6 mois": MOYENNES_LONGUES["MOY_6M"], "12 mois": MOYENNES_LONGUES["MOY_12M"]}
 
 
 def moyennes(df: pd.DataFrame) -> dict[str, float]:

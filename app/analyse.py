@@ -84,6 +84,8 @@ def analyser(ops: pd.DataFrame, cfg: dict, histo: Histo | None = None) -> Analys
             "PRU": pos.pru, "PRU hors frais": pos.pru_hors_frais, "Cours": prix,
             "Jour %": (prix / veille - 1) * 100,
             **{f"Moy. {k}": v for k, v in moy.items()},
+            # mêmes valeurs que la règle du signal (NaN si l'historique ne couvre pas la période)
+            "Moy. 6 mois": float(h["MOY_6M"].iloc[-1]), "Moy. 12 mois": float(h["MOY_12M"].iloc[-1]),
             "Valeur": valeur, "Coût total": pos.cout_total, "Frais d'achat": pos.frais_achat,
             "Frais de vente estimés": frais_vente, "+/- value nette": pv_nette, "Perf nette %": perf_nette,
             "Perf %": (prix / pos.pru - 1) * 100,
