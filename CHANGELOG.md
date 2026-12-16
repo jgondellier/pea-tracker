@@ -1,5 +1,13 @@
 # Nouveautés
 
+## 2.6.4 — correctif : plantage « StreamlitValueAboveMaxError »
+
+- **PEA & répartition** : le montant proposé dans « Et si je retirais ? » était arrondi à l'euro
+  supérieur et pouvait dépasser la valeur du PEA (ex. 3 249,99 € → 3 250 €), ce qui faisait
+  planter la page. Il est désormais borné à la valeur du PEA.
+- **Réglages, simulation d'ordre, backtest** : les valeurs par défaut des curseurs et champs sont
+  ramenées dans leurs bornes, pour éviter le même plantage avec une configuration hors limites.
+
 ## 2.6.3 — détail : graphique « Cours et moyennes » à part
 
 - **Détail d'une ligne** : le cours et les moyennes (50 j, 200 j, 1 semaine, 1 mois, 3, 6 et

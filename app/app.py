@@ -51,6 +51,17 @@ def release():
     return maj.derniere_release()
 
 
+def borne(x, mini, maxi):
+    """Ramène x dans [mini, maxi] (évite StreamlitValueAboveMaxError / BelowMinError)."""
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return mini
+    if x != x:  # NaN
+        return mini
+    return max(mini, min(maxi, x))
+
+
 def eur(x: float, signe: bool = False) -> str:
     s = f"{x:+,.2f} €" if signe else f"{x:,.2f} €"
     return s.replace(",", " ").replace(".", ",")
@@ -225,7 +236,7 @@ with t_detail:
         st.markdown("**Simuler un ordre sur cette ligne**")
         c = st.columns([1, 1, 1, 2])
         sens = c[0].radio("Sens", ["ACHAT", "VENTE"], horizontal=True, key="sim_sens")
-        q_sim = c[1].number_input("Quantité", 1, 100000, int(max(1, cfg["montant_renfort"] // r["Cours"])), key="sim_q")
+        q_sim = c[1].number_input("Quantité", 1, 100000, int(borne(cfg["montant_renfort"] // r["Cours"], 1, 100000)), key="sim_q")
         p_sim = c[2].number_input("Cours", 0.01, value=float(round(r["Cours"], 2)), key="sim_p")
         e = frais.estimer(sens, q_sim, p_sim, choix, cfg, pd.Timestamp.today(), ops)
         if sens == "ACHAT":
@@ -393,7 +404,7 @@ with t_analyse:
             lignes_bt = [(t, r["date"], float(r["investi"])) for t, r in premiers.iterrows() if t in an.historiques]
             hist_bt = an.historiques
         else:
-            n = st.slider("Années", 1, 5, int(cfg["backtest_annees"]))
+            n = st.slider("Années", 1, 5, int(borne(cfg["backtest_annees"], 1, 5)))
             debut_bt = pd.Timestamp.today().normalize() - pd.DateOffset(years=n)
             hist_bt = {}
             for t in tickers_bt:
@@ -555,8 +566,9 @@ with t_pea:
 
         st.subheader("Et si je retirais ?")
         c = st.columns(2)
-        m_ret = c[0].number_input("Montant du retrait (€)", 0.0, max(1.0, float(ep.valeur)),
-                                  float(round(max(ep.valeur, 0), 0)), 100.0, key="ret_m")
+        max_ret = max(1.0, float(ep.valeur))
+        m_ret = c[0].number_input("Montant du retrait (€)", 0.0, max_ret,
+                                  borne(round(max(ep.valeur, 0), 0), 0.0, max_ret), 100.0, key="ret_m")
         d_ret = c[1].date_input("Date", format="DD/MM/YYYY", key="ret_d")
         r_ret = fiscalite.retrait(ep, m_ret, pd.Timestamp(d_ret))
         c = st.columns(4)
@@ -800,7 +812,7 @@ with t_regl:
             "Valeurs soumises à la TTF (0,4 % à l'achat)", tickers, default=[t for t in cfg.get("ttf_tickers", []) if t in tickers],
             help="Actions de sociétés françaises de plus d'1 Md€ de capitalisation (liste publiée chaque année "
                  "par l'administration fiscale). Les ETF n'y sont pas soumis.")
-        n["montant_renfort"] = st.number_input("Montant simulé pour un renfort (€)", 100, 100000, int(cfg["montant_renfort"]), 100)
+        n["montant_renfort"] = st.number_input("Montant simulé pour un renfort (€)", 100, 100000, int(borne(cfg["montant_renfort"], 100, 100000)), 100)
         if st.form_submit_button("Enregistrer"):
             data.sauver_config(n)
             st.cache_data.clear()
@@ -809,16 +821,16 @@ with t_regl:
     st.subheader("Signaux")
     with st.form("reglages"):
         n = dict(cfg)
-        n["stop_loss_pct"] = st.slider("Stop-loss : vendre à −X % sous le PRU", 5, 40, int(cfg["stop_loss_pct"]))
-        n["trailing_active_pct"] = st.slider("Stop suiveur : s'active après +X % de gain", 5, 50, int(cfg["trailing_active_pct"]))
-        n["trailing_stop_pct"] = st.slider("Stop suiveur : vendre après −X % depuis le plus haut", 3, 30, int(cfg["trailing_stop_pct"]))
-        n["take_profit_pct"] = st.slider("Objectif : alléger au-delà de +X % net de frais", 10, 100, int(cfg["take_profit_pct"]))
-        n["renfort_pct"] = st.slider("Renfort : envisager à partir de −X % sous le PRU", 3, 30, int(cfg["renfort_pct"]))
-        n["rsi_haut"] = st.slider("RSI sur-achat", 60, 90, int(cfg["rsi_haut"]))
-        n["rsi_bas"] = st.slider("RSI survente", 10, 40, int(cfg["rsi_bas"]))
+        n["stop_loss_pct"] = st.slider("Stop-loss : vendre à −X % sous le PRU", 5, 40, int(borne(cfg["stop_loss_pct"], 5, 40)))
+        n["trailing_active_pct"] = st.slider("Stop suiveur : s'active après +X % de gain", 5, 50, int(borne(cfg["trailing_active_pct"], 5, 50)))
+        n["trailing_stop_pct"] = st.slider("Stop suiveur : vendre après −X % depuis le plus haut", 3, 30, int(borne(cfg["trailing_stop_pct"], 3, 30)))
+        n["take_profit_pct"] = st.slider("Objectif : alléger au-delà de +X % net de frais", 10, 100, int(borne(cfg["take_profit_pct"], 10, 100)))
+        n["renfort_pct"] = st.slider("Renfort : envisager à partir de −X % sous le PRU", 3, 30, int(borne(cfg["renfort_pct"], 3, 30)))
+        n["rsi_haut"] = st.slider("RSI sur-achat", 60, 90, int(borne(cfg["rsi_haut"], 60, 90)))
+        n["rsi_bas"] = st.slider("RSI survente", 10, 40, int(borne(cfg["rsi_bas"], 10, 40)))
         n["ecart_moyenne_pct"] = st.slider(
             "Cours moyen 3/6/12 mois : acheter à −X % sous la moyenne, vendre à +X % au-dessus", 1, 30,
-            int(cfg["ecart_moyenne_pct"]),
+            int(borne(cfg["ecart_moyenne_pct"], 1, 30)),
             help="Chaque période (3, 6 et 12 mois) où le cours s'écarte d'au moins X % de sa moyenne "
                  "ajoute un point vers RENFORCER (sous la moyenne) ou vers ALLÉGER (au-dessus).")
         n["historique"] = st.selectbox("Historique minimal chargé", ["1y", "2y", "5y"],
