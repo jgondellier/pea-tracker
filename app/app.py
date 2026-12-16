@@ -179,18 +179,25 @@ with t_detail:
                     help="Cours de vente à partir duquel tu ne perds rien, frais d'achat et de vente compris.")
 
         vue = h[h.index >= (r["_debut"] - pd.Timedelta(days=90) if pd.notna(r["_debut"]) else h.index[0])]
+        # graphique dédié : cours et moyennes
+        fm = go.Figure()
+        fm.add_trace(go.Scatter(x=vue.index, y=vue["Close"], name="Cours", line=dict(width=2)))
+        fm.add_trace(go.Scatter(x=vue.index, y=vue["SMA50"], name="Moy. 50 j", line=dict(dash="dot")))
+        fm.add_trace(go.Scatter(x=vue.index, y=vue["SMA200"], name="Moy. 200 j", line=dict(dash="dash")))
+        for k, jours in signals.MOYENNES_AFFICHEES.items():
+            if pd.isna(r[f"Moy. {k}"]):
+                continue
+            fm.add_trace(go.Scatter(x=[max(h.index[-1] - pd.Timedelta(days=jours), vue.index[0]), h.index[-1]],
+                                    y=[r[f"Moy. {k}"]] * 2, mode="lines", name=f"Moy. {k}", line=dict(width=3)))
+        fm.update_layout(height=380, margin=dict(t=30, b=0, l=0, r=0), legend=dict(orientation="h"),
+                         title=dict(text="Cours et moyennes", font=dict(size=14)))
+        st.plotly_chart(fm, width="stretch")
+
+        # autres données : Bollinger, PRU, stop-loss, objectif, opérations (sans cours ni moyennes)
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=vue.index, y=vue["BB_haut"], line=dict(width=0), showlegend=False, hoverinfo="skip"))
         fig.add_trace(go.Scatter(x=vue.index, y=vue["BB_bas"], fill="tonexty", line=dict(width=0),
                                  fillcolor="rgba(150,150,150,0.15)", name="Bollinger"))
-        fig.add_trace(go.Scatter(x=vue.index, y=vue["Close"], name="Cours", line=dict(width=2)))
-        fig.add_trace(go.Scatter(x=vue.index, y=vue["SMA50"], name="Moy. 50 j", line=dict(dash="dot")))
-        fig.add_trace(go.Scatter(x=vue.index, y=vue["SMA200"], name="Moy. 200 j", line=dict(dash="dash")))
-        for k, jours in signals.MOYENNES_AFFICHEES.items():
-            if pd.isna(r[f"Moy. {k}"]):
-                continue
-            fig.add_trace(go.Scatter(x=[max(h.index[-1] - pd.Timedelta(days=jours), vue.index[0]), h.index[-1]],
-                                     y=[r[f"Moy. {k}"]] * 2, mode="lines", name=f"Moy. {k}", line=dict(width=3)))
         fig.add_hline(y=r["PRU"], line_color="black", annotation_text=f"PRU {r['PRU']:.2f}")
         fig.add_hline(y=r["PRU"] * (1 - cfg["stop_loss_pct"] / 100), line_color=ROUGE, line_dash="dot",
                       annotation_text="Stop-loss")
@@ -207,7 +214,8 @@ with t_detail:
                                          text=[f"{q:g} × {p:.2f} € · frais {c + t:.2f} €" for q, p, c, t in
                                                zip(s["quantite"], s["prix"], s["courtage"], s["ttf"])],
                                          hovertemplate="%{x|%d/%m/%Y} %{text}<extra></extra>"))
-        fig.update_layout(height=480, margin=dict(t=20, b=0, l=0, r=0), legend=dict(orientation="h"))
+        fig.update_layout(height=420, margin=dict(t=30, b=0, l=0, r=0), legend=dict(orientation="h"),
+                          title=dict(text="Bollinger, PRU, seuils et opérations", font=dict(size=14)))
         st.plotly_chart(fig, width="stretch")
         fr = go.Figure(go.Scatter(x=vue.index, y=vue["RSI14"], name="RSI 14"))
         fr.add_hrect(y0=cfg["rsi_bas"], y1=cfg["rsi_haut"], fillcolor="rgba(150,150,150,0.1)", line_width=0)

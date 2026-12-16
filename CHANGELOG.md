@@ -1,5 +1,12 @@
 # Nouveautés
 
+## 2.6.3 — détail : graphique « Cours et moyennes » à part
+
+- **Détail d'une ligne** : le cours et les moyennes (50 j, 200 j, 1 semaine, 1 mois, 3, 6 et
+  12 mois) ont leur propre graphique. Le second graphique garde les bandes de Bollinger, le PRU,
+  le stop-loss, l'objectif et les achats/ventes, sans le cours ni les moyennes. Le reste de la
+  page est inchangé.
+
 ## 2.6.2 — détail : moyennes 6 et 12 mois, en-tête compact
 
 - **Détail d'une ligne** : cours moyens 6 et 12 mois affichés à côté des moyennes 1 semaine,
